@@ -1,0 +1,20 @@
+# ZeroPy core dependencies
+rich>=13.7.0
+click>=8.1.7
+
+# pyinstxtractor-ng dependencies
+xdis>=6.1.4
+pycryptodome>=3.17
+
+# PyLingual runtime dependencies (for inference/decompilation)
+asttokens
+networkx
+numpy
+pydot
+requests
+tqdm
+torch
+transformers==4.46.1
+
+# Legacy decompiler (fallback for Python 3.8-3.9)
+uncompyle6>=3.9.0

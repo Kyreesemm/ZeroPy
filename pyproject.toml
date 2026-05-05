@@ -1,0 +1,59 @@
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "zeropy"
+version = "0.1.3"
+description = "Swiss Army Knife for Python Reverse Engineering"
+readme = "README.md"
+requires-python = ">=3.12"
+license = {text = "GPL-3.0"}
+authors = [
+    {name = "ZeroPy Team"}
+]
+keywords = ["reverse-engineering", "decompiler", "python", "pyinstaller", "bytecode"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Topic :: Software Development :: Disassemblers",
+    "License :: OSI Approved :: GNU General Public License v3 (GPLv3)",
+    "Programming Language :: Python :: 3.12",
+]
+dependencies = [
+    "rich>=13.7.0",
+    "click>=8.1.7",
+    "xdis>=6.1.4",
+    "pycryptodome>=3.17",
+    "asttokens",
+    "networkx",
+    "numpy",
+    "pydot",
+    "requests",
+    "tqdm",
+    "torch",
+    "transformers==4.46.1",
+    "uncompyle6>=3.9.0",
+]
+
+[project.optional-dependencies]
+training = [
+    "datasets",
+    "huggingface-hub",
+    "matplotlib",
+    "tokenizers",
+    "seqeval",
+]
+
+[project.scripts]
+zeropy = "zeropy.cli.main:main"
+
+[project.urls]
+Homepage = "https://github.com/Kyreesemm/ZeroPy"
+Documentation = "https://github.com/Kyreesemm/ZeroPy/docs"
+Repository = "https://github.com/Kyreesemm/ZeroPy"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["zeropy*"]
+exclude = ["tests*", "trains*", "docs*", "no-public*"]

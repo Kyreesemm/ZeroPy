@@ -1,0 +1,18 @@
+# PyLingual full dependencies (optional)
+# These are heavy ML dependencies required only for PyLingual decompiler
+# Install only if you plan to use PyLingual for Python 3.10+ decompilation
+
+asttokens
+datasets
+huggingface-hub
+matplotlib
+networkx
+numpy
+pydot
+requests
+tokenizers
+torch
+tqdm
+seqeval
+transformers==4.46.1
+xdis>=6.1.4

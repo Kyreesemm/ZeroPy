@@ -1,0 +1,277 @@
+"""Command-line interface for ZeroPy"""
+
+import click
+from pathlib import Path
+from rich.console import Console
+from zeropy.utils.logger import setup_logger, get_logger
+from zeropy.utils.file_detector import detect_file_type, FileType
+
+
+console = Console()
+logger = get_logger()
+
+
+@click.group()
+@click.option('--verbose', '-v', is_flag=True, help='Enable verbose logging')
+@click.option('--log-file', type=click.Path(), help='Log to file')
+@click.version_option(version='0.1.2', prog_name='ZeroPy')
+def cli(verbose: bool, log_file: str):
+    """ZeroPy - Swiss Army Knife for Python Reverse Engineering"""
+    import logging
+    level = logging.DEBUG if verbose else logging.INFO
+    log_path = Path(log_file) if log_file else None
+    setup_logger(level=level, log_file=log_path)
+
+
+@cli.command()
+@click.argument('target', type=click.Path(exists=True))
+@click.option('--engine', '-e', type=click.Choice(['pylingual', 'uncompyle6', 'auto']),
+              default='auto', help='Decompiler engine to use')
+@click.option('--output', '-o', type=click.Path(), help='Output directory')
+def decompile(target: str, engine: str, output: str):
+    """Decompile Python bytecode to source code"""
+    target_path = Path(target)
+    logger.info(f"[bold cyan]Decompiling:[/bold cyan] {target_path}")
+
+    file_type = detect_file_type(target_path)
+    logger.info(f"Detected file type: {file_type.value}")
+
+    if file_type == FileType.PYTHON_BYTECODE:
+        from zeropy.engines.decompiler import decompile_bytecode
+        output_path = Path(output) if output else target_path.parent / f"{target_path.stem}_decompiled.py"
+        decompile_bytecode(target_path, output_path, engine)
+        console.print(f"[green]✓[/green] Decompiled to: {output_path}")
+    else:
+        console.print(f"[red]✗[/red] File type {file_type.value} is not bytecode. Use 'extract' first.")
+
+
+@cli.command()
+@click.argument('target', type=click.Path(exists=True))
+@click.option('--output', '-o', type=click.Path(), help='Output directory')
+def extract(target: str, output: str):
+    """Extract Python executable (PyInstaller, Nuitka, etc.)"""
+    target_path = Path(target)
+    logger.info(f"[bold cyan]Extracting:[/bold cyan] {target_path}")
+
+    file_type = detect_file_type(target_path)
+    logger.info(f"Detected file type: {file_type.value}")
+
+    if file_type in [FileType.PE_EXECUTABLE, FileType.ELF_EXECUTABLE]:
+        from zeropy.engines.extractor import extract_executable
+        output_path = Path(output) if output else target_path.parent / f"{target_path.stem}_extracted"
+        extract_executable(target_path, output_path)
+        console.print(f"[green]✓[/green] Extracted to: {output_path}")
+    else:
+        console.print(f"[red]✗[/red] File type {file_type.value} is not an executable.")
+
+
+@cli.command()
+@click.argument('target', type=click.Path(exists=True))
+@click.option('--output', '-o', type=click.Path(), help='Output directory')
+def auto(target: str, output: str):
+    """Automatic reverse engineering (analyze → extract → decompile)"""
+    target_path = Path(target)
+    console.print(f"[bold magenta]ZeroPy Auto-RE Mode[/bold magenta]")
+    console.print(f"Target: {target_path}\n")
+
+    from zeropy.core.auto_re import auto_reverse_engineer
+    output_path = Path(output) if output else target_path.parent / f"{target_path.stem}_reversed"
+    auto_reverse_engineer(target_path, output_path)
+
+
+@cli.command()
+def cui():
+    """Launch interactive Console User Interface"""
+    from zeropy.cui.menu import launch_cui
+    launch_cui()
+
+
+@cli.group()
+def models():
+    """Manage PyLingual ML models"""
+    pass
+
+
+@models.command('list')
+def models_list():
+    """List all available PyLingual models"""
+    from zeropy.engines.model_manager import get_model_manager
+    from rich.table import Table
+
+    manager = get_model_manager()
+    all_models = manager.get_available_models()
+
+    # Group by Python version
+    versions = {}
+    for model in all_models:
+        if model.python_version not in versions:
+            versions[model.python_version] = []
+        versions[model.python_version].append(model)
+
+    table = Table(title="PyLingual Models", show_header=True)
+    table.add_column("Python Version", style="cyan bold")
+    table.add_column("Model Type", style="yellow")
+    table.add_column("Status", style="white")
+    table.add_column("Size", style="magenta")
+
+    # Сортируем версии по порядку
+    sorted_versions = sorted(versions.keys(), key=lambda v: tuple(map(int, v.split('.'))))
+
+    for version in sorted_versions:
+        for model in versions[version]:
+            if model.status.value == "downloaded":
+                status = "[green]Downloaded[/green]"
+            else:
+                status = "[dim]Not Downloaded[/dim]"
+
+            size = f"{manager.get_model_size(model):.1f} MB" if model.status.value == "downloaded" else "-"
+            table.add_row(
+                f"Python {model.python_version}",
+                model.model_type.title(),
+                status,
+                size
+            )
+
+    console.print(table)
+
+    # Summary
+    summary = manager.get_summary()
+    console.print(f"\n[bold]Total:[/bold] {summary['downloaded_models']}/{summary['total_models']} models downloaded")
+    console.print(f"[bold]Total size:[/bold] {summary['total_size_mb']:.1f} MB")
+    console.print(f"[bold]Models directory:[/bold] {summary['models_dir']}")
+
+
+@models.command('download')
+@click.argument('versions', nargs=-1, required=True)
+def models_download(versions):
+    """Download models for specific Python versions (e.g., 3.10 3.11)"""
+    from zeropy.engines.model_manager import get_model_manager
+    from rich.progress import Progress, TextColumn, BarColumn, TimeElapsedColumn
+    import logging
+    import sys
+    import os
+    import time
+
+    manager = get_model_manager()
+
+    # Collect models to download
+    to_download = []
+    for version in versions:
+        models = manager.get_models_by_python_version(version)
+        if not models:
+            console.print(f"[red]✗[/red] No models found for Python {version}")
+            continue
+
+        for model in models:
+            if model.status.value != "downloaded":
+                to_download.append(model)
+
+    if not to_download:
+        console.print("[yellow]All specified models are already downloaded[/yellow]")
+        return
+
+    console.print(f"[bold]Downloading {len(to_download)} models...[/bold]\n")
+
+    start_time = time.time()
+
+    with Progress(
+        TextColumn("[progress.description]{task.description}"),
+        BarColumn(bar_width=40, style="#FFD700", complete_style="#FFD700", finished_style="green"),
+        TextColumn("[progress.percentage]{task.percentage:>3.0f}%"),
+        TimeElapsedColumn(),
+        console=console,
+        transient=False,
+        refresh_per_second=4  # Ограничиваем частоту обновления
+    ) as progress:
+        for model in to_download:
+            task = progress.add_task(f"  {model.display_name}", total=100)
+
+            def update_progress(current, total, desc):
+                # Убираем Rich markup из description для стабильности
+                clean_desc = desc.replace("[green]", "").replace("[/green]", "").replace("[red]", "").replace("[/red]", "")
+                progress.update(task, completed=current, description=f"  {clean_desc}")
+
+            success = manager.download_model(model, progress_callback=update_progress)
+
+            if success:
+                progress.update(task, completed=100, description=f"  [green]✓[/green] {model.display_name}")
+            else:
+                progress.update(task, completed=0, description=f"  [red]✗[/red] {model.display_name} failed")
+
+    elapsed_time = time.time() - start_time
+    minutes = int(elapsed_time // 60)
+    seconds = int(elapsed_time % 60)
+    time_str = f"{minutes}m {seconds}s" if minutes > 0 else f"{seconds}s"
+
+    console.print(f"\n[bold green]✓ Download complete: the download was completed in {time_str}![/bold green]")
+
+
+@models.command('delete')
+@click.argument('versions', nargs=-1, required=True)
+@click.option('--yes', '-y', is_flag=True, help='Skip confirmation')
+def models_delete(versions, yes):
+    """Delete models for specific Python versions"""
+    from zeropy.engines.model_manager import get_model_manager
+
+    manager = get_model_manager()
+
+    # Collect models to delete
+    to_delete = []
+    for version in versions:
+        models = manager.get_models_by_python_version(version)
+        for model in models:
+            if model.status.value == "downloaded":
+                to_delete.append(model)
+
+    if not to_delete:
+        console.print("[yellow]No downloaded models found for specified versions[/yellow]")
+        return
+
+    # Show what will be deleted
+    console.print("[bold]Models to delete:[/bold]")
+    for model in to_delete:
+        size = manager.get_model_size(model)
+        console.print(f"  • {model.display_name} ({size:.1f} MB)")
+
+    if not yes:
+        if not click.confirm("\nProceed with deletion?"):
+            console.print("[yellow]Cancelled[/yellow]")
+            return
+
+    # Delete models
+    for model in to_delete:
+        if manager.delete_model(model):
+            console.print(f"[green]✓[/green] Deleted {model.display_name}")
+        else:
+            console.print(f"[red]✗[/red] Failed to delete {model.display_name}")
+
+
+@models.command('info')
+def models_info():
+    """Show models summary and statistics"""
+    from zeropy.engines.model_manager import get_model_manager
+
+    manager = get_model_manager()
+    summary = manager.get_summary()
+
+    console.print("\n[bold cyan]PyLingual Models Summary[/bold cyan]\n")
+    console.print(f"[bold]Models directory:[/bold] {summary['models_dir']}")
+    console.print(f"[bold]Total models:[/bold] {summary['total_models']}")
+    console.print(f"[bold]Downloaded:[/bold] {summary['downloaded_models']}")
+    console.print(f"[bold]Not downloaded:[/bold] {summary['total_models'] - summary['downloaded_models']}")
+    console.print(f"[bold]Total size:[/bold] {summary['total_size_mb']:.1f} MB\n")
+
+    # Per-version breakdown
+    console.print("[bold]By Python version:[/bold]")
+    for version, stats in sorted(summary['versions'].items()):
+        status = f"{stats['downloaded']}/{stats['total']}"
+        console.print(f"  Python {version}: {status} models")
+
+
+def main():
+    """Entry point for CLI"""
+    cli()
+
+
+if __name__ == '__main__':
+    main()
