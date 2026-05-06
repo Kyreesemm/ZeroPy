@@ -108,6 +108,7 @@ class PyLingualModelManager:
         return models
 
     def get_models_by_python_version(self, version: str) -> List[ModelInfo]:
+        all_models = self.get_available_models()
         return [m for m in all_models if m.python_version == version]
 
     def get_downloaded_models(self) -> List[ModelInfo]:
