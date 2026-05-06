@@ -12,6 +12,14 @@
 
 ---
 
+## Documentation languages
+
+Documentation for this project (including README.md ) is provided in two forms, in two different languages:
+- English version (this and the main one)
+- Russian version - [*Click to go*](docs/README-ru.md)
+
+---
+
 ## The Swiss Army Knife for Python Reverse Engineering
 
 ZeroPy is a comprehensive toolkit designed for deep analysis and reconstruction of Python-based software. It integrates advanced decompilation and unpacking logic to provide a seamless workflow for security researchers.
