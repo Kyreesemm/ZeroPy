@@ -1,4 +1,6 @@
-"""Console User Interface for ZeroPy"""
+# Coded by Kyreesemm (KRM Tech Software), 2026
+# This is an open-source project hosted and maintained on GitHub.
+# Distributed under the terms of the GPL-3.0 License
 
 from pathlib import Path
 from rich.console import Console
@@ -16,15 +18,13 @@ from zeropy.core.auto_re import auto_reverse_engineer
 
 console = Console(highlight=False)
 
-# Global variable to store last selected menu option
+# global variable to store last selected menu option
 last_menu_choice = "1"
 
 
 class ZeroPyPrompt(Prompt):
-    """Кастомный промпт без автоматического отображения дефолта"""
 
     def make_prompt(self, default):
-        """Переопределяем, чтобы не показывать дефолт автоматически"""
         prompt = self.prompt.copy()
         prompt.end = ""
 
@@ -37,10 +37,8 @@ class ZeroPyPrompt(Prompt):
 
 
 class ZeroPyConfirm(Confirm):
-    """Кастомный Confirm без автоматического отображения [y/n]"""
 
     def make_prompt(self, default):
-        """Переопределяем, чтобы не показывать [y/n] автоматически"""
         prompt = self.prompt.copy()
         prompt.end = ""
         prompt.append(self.prompt_suffix)
@@ -58,18 +56,16 @@ BANNER_LINES = [
 
 
 def show_banner():
-    """Display ZeroPy banner with yellow gradient"""
-    # Создаём градиент от оранжевого к жёлтому
+    # create gradient from orange to yellow
     gradient_colors = ["#FF8C00", "#FFA500", "#FFB700", "#FFC700", "#FFD700", "#FFED00"]
 
     banner_text = Text()
 
-    # Применяем градиент к каждой строке
+    # apply gradient to each line
     for i, line in enumerate(BANNER_LINES):
         color = gradient_colors[i % len(gradient_colors)]
         banner_text.append(line + "\n", style=f"bold {color}")
 
-    # Добавляем подзаголовок и версию (без лишнего отступа)
     banner_text.append("\nSwiss Army Knife for Python Reverse Engineering\n", style="dim")
     banner_text.append("Version 0.1.3", style="#FFD700")
 
@@ -77,7 +73,6 @@ def show_banner():
 
 
 def show_main_menu() -> str:
-    """Display main menu and get user choice"""
     global last_menu_choice
 
     table = Table(show_header=False, box=None, padding=(0, 2))
@@ -91,7 +86,7 @@ def show_main_menu() -> str:
     table.add_row("5", "Model Manager")
     table.add_row("0", "Exit")
 
-    console.print("\n")  # Только 1 строка отступа
+    console.print("\n")
     console.print(Panel(table, title="[bold]Main Menu[/bold]", border_style="#FFA500"))
 
     choice = ZeroPyPrompt.ask(
@@ -102,14 +97,12 @@ def show_main_menu() -> str:
         console=console
     )
 
-    # Запоминаем выбор пользователя
     last_menu_choice = choice
 
     return choice
 
 
 def get_file_path() -> Path:
-    """Prompt user for file path"""
     while True:
         path_str = ZeroPyPrompt.ask("\n[#FFD700]Enter file path[/#FFD700]", console=console)
         path = Path(path_str).expanduser().resolve()
@@ -121,7 +114,6 @@ def get_file_path() -> Path:
 
 
 def get_output_path(default_name: str) -> Path:
-    """Prompt user for output directory"""
     default_path = Path.cwd() / default_name
     path_str = ZeroPyPrompt.ask(
         f"\n[#FFD700]Output directory[/#FFD700] [dim #FFA500]({default_path})[/dim #FFA500]",
@@ -133,11 +125,9 @@ def get_output_path(default_name: str) -> Path:
 
 
 def show_section_header(title: str):
-    """Display section header centered on full terminal width"""
+    # display section header centered on full terminal width
     terminal_width = console.width
-    # Создаём строку из символов ═
     separator = "═" * terminal_width
-    # Центрируем заголовок
     centered_title = title.center(terminal_width)
 
     console.print(f"\n[bold #FF8C00]{separator}[/bold #FF8C00]")
@@ -146,7 +136,6 @@ def show_section_header(title: str):
 
 
 def mode_auto_re():
-    """Auto reverse engineering mode"""
     console.clear()
     show_banner()
     show_section_header("Auto Reverse Engineering")
@@ -165,7 +154,6 @@ def mode_auto_re():
 
 
 def mode_extract():
-    """Extract executable mode"""
     console.clear()
     show_banner()
     show_section_header("Extract Executable")
@@ -187,14 +175,13 @@ def mode_extract():
 
 
 def mode_decompile():
-    """Decompile bytecode mode"""
     console.clear()
     show_banner()
     show_section_header("Decompile Bytecode")
 
     target = get_file_path()
 
-    # Engine selection
+    # engine selection
     engine = ZeroPyPrompt.ask(
         "\n[#FFD700]Select decompiler engine[/#FFD700] [dim #FFA500](auto)[/dim #FFA500]",
         choices=["auto", "pylingual", "uncompyle6"],
@@ -221,7 +208,6 @@ def mode_decompile():
 
 
 def mode_analyze():
-    """Analyze file mode"""
     console.clear()
     show_banner()
     show_section_header("Analyze File")
@@ -231,7 +217,7 @@ def mode_analyze():
     try:
         metadata = get_file_metadata(target)
 
-        # Create two tables for two-column layout
+        # create two tables for two-column layout
         left_table = Table(show_header=False, box=None, padding=(0, 1))
         left_table.add_column("Property", style="#FFD700 bold", no_wrap=True)
         left_table.add_column("Value", style="#FFA500")
@@ -240,17 +226,17 @@ def mode_analyze():
         right_table.add_column("Property", style="#FFD700 bold", no_wrap=True)
         right_table.add_column("Value", style="#FFA500")
 
-        # Basic info in left column
+        # basic info in left column
         left_table.add_row("File Name", metadata['name'])
         left_table.add_row("File Type", metadata['type'].value)
         left_table.add_row("File Size", metadata['size_human'])
         left_table.add_row("Path", metadata['path'])
 
-        # Dates and additional info in right column
+        # dates and additional info in right column
         right_table.add_row("Created", metadata['created'])
         right_table.add_row("Modified", metadata['modified'])
 
-        # Add type-specific metadata
+        # add type-specific metadata
         if 'python_version' in metadata:
             right_table.add_row("Python Version", metadata['python_version'])
 
@@ -275,7 +261,7 @@ def mode_analyze():
         if 'encoding' in metadata:
             right_table.add_row("Encoding", metadata['encoding'])
 
-        # Display in two columns
+        # display in two columns
         console.print("\n")
         columns = Columns([left_table, right_table], equal=True, expand=True)
         console.print(Panel(columns, title="[bold]File Information[/bold]", border_style="#FFA500"))
@@ -289,7 +275,6 @@ def mode_analyze():
 
 
 def launch_cui():
-    """Launch the Console User Interface"""
     console.clear()
     show_banner()
 
@@ -312,7 +297,6 @@ def launch_cui():
                 from zeropy.cui.models_ui import mode_model_manager
                 mode_model_manager()
 
-            # После выполнения функции возвращаемся к главному меню
             console.clear()
             show_banner()
 

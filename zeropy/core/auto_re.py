@@ -1,4 +1,6 @@
-"""Automatic reverse engineering workflow"""
+# Coded by Kyreesemm (KRM Tech Software), 2026
+# This is an open-source project hosted and maintained on GitHub.
+# Distributed under the terms of the GPL-3.0 License
 
 from pathlib import Path
 from typing import List
@@ -15,7 +17,6 @@ console = Console()
 
 
 class AutoReverseEngineer:
-    """Automated reverse engineering pipeline"""
 
     def __init__(self, target: Path, output_dir: Path):
         self.target = target
@@ -24,14 +25,14 @@ class AutoReverseEngineer:
         self.decompiled_files: List[Path] = []
 
     def analyze(self) -> FileType:
-        """Step 1: Analyze target file type"""
+        # step 1: analyze target file type
         console.print("\n[bold cyan]Step 1:[/bold cyan] Analyzing target...")
         file_type = detect_file_type(self.target)
         console.print(f"  File type: [yellow]{file_type.value}[/yellow]")
         return file_type
 
     def extract(self, file_type: FileType) -> bool:
-        """Step 2: Extract executable if needed"""
+        # step 2: extract executable if needed
         if file_type not in [FileType.PE_EXECUTABLE, FileType.ELF_EXECUTABLE]:
             console.print("\n[dim]Step 2: Extraction not needed[/dim]")
             return True
@@ -57,16 +58,16 @@ class AutoReverseEngineer:
             return False
 
     def _find_extracted_bytecode(self, extract_dir: Path):
-        """Find all .pyc files in extracted directory"""
+        # find all .pyc files in extracted directory
         if extract_dir.exists():
             self.extracted_files = list(extract_dir.rglob("*.pyc"))
             console.print(f"  Found {len(self.extracted_files)} bytecode files")
 
     def decompile(self, file_type: FileType) -> bool:
-        """Step 3: Decompile bytecode files"""
+        # step 3: decompile bytecode files
         console.print("\n[bold cyan]Step 3:[/bold cyan] Decompiling bytecode...")
 
-        # Determine files to decompile
+        # determine files to decompile
         if file_type == FileType.PYTHON_BYTECODE:
             files_to_decompile = [self.target]
         else:
@@ -101,24 +102,23 @@ class AutoReverseEngineer:
         return success_count > 0
 
     def run(self) -> bool:
-        """Execute full auto-RE pipeline"""
+        # execute full auto-RE pipeline
         console.print(f"\n[bold magenta]═══ ZeroPy Auto-RE Pipeline ═══[/bold magenta]")
         console.print(f"Target: [cyan]{self.target}[/cyan]")
         console.print(f"Output: [cyan]{self.output_dir}[/cyan]")
 
         try:
-            # Step 1: Analyze
+            # step 1: Analyze
             file_type = self.analyze()
 
-            # Step 2: Extract (if needed)
+            # step 2: Extract (if needed)
             if not self.extract(file_type):
                 return False
 
-            # Step 3: Decompile
+            # step 3: Decompile
             if not self.decompile(file_type):
                 return False
 
-            # Summary
             console.print("\n[bold green]═══ Reverse Engineering Complete ═══[/bold green]")
             console.print(f"Decompiled files: {len(self.decompiled_files)}")
             console.print(f"Output directory: {self.output_dir}")
@@ -132,15 +132,5 @@ class AutoReverseEngineer:
 
 
 def auto_reverse_engineer(target: Path, output_dir: Path) -> bool:
-    """
-    Automatic reverse engineering workflow.
-
-    Args:
-        target: Target file to reverse engineer
-        output_dir: Output directory for results
-
-    Returns:
-        True if successful
-    """
     auto_re = AutoReverseEngineer(target, output_dir)
     return auto_re.run()

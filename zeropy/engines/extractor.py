@@ -1,4 +1,6 @@
-"""Extractor engine wrapper for pyinstxtractor"""
+# Coded by Kyreesemm (KRM Tech Software), 2026
+# This is an open-source project hosted and maintained on GitHub.
+# Distributed under the terms of the GPL-3.0 License
 
 from pathlib import Path
 from typing import Optional
@@ -11,21 +13,20 @@ logger = get_logger()
 
 
 class ExtractorEngine:
-    """Wrapper for pyinstxtractor and pyinstxtractor-ng"""
 
     def __init__(self):
         self.extractor_path = self._find_extractor()
 
     def _find_extractor(self) -> Optional[Path]:
-        """Locate pyinstxtractor in sources directory"""
+        # locate pyinstxtractor in sources directory
         sources_dir = Path(__file__).parent.parent.parent / "sources"
 
-        # Check for pyinstxtractor-ng first (preferred)
+        # check for pyinstxtractor-ng first (preferred)
         ng_path = sources_dir / "pyinstxtractor-ng" / "pyinstxtractor_ng.py"
         if ng_path.exists():
             return ng_path
 
-        # Fallback to original pyinstxtractor
+        # fallback to original pyinstxtractor
         orig_path = sources_dir / "pyinstxtractor" / "pyinstxtractor.py"
         if orig_path.exists():
             return orig_path
@@ -34,16 +35,6 @@ class ExtractorEngine:
         return None
 
     def extract(self, target: Path, output_dir: Path) -> bool:
-        """
-        Extract PyInstaller executable.
-
-        Args:
-            target: Path to executable file
-            output_dir: Directory for extracted files
-
-        Returns:
-            True if extraction successful
-        """
         if not self.extractor_path:
             logger.error("Extractor not available. Please add pyinstxtractor to sources/")
             return False
@@ -53,7 +44,7 @@ class ExtractorEngine:
         logger.info(f"Extracting {target.name} using pyinstxtractor...")
 
         try:
-            # Run pyinstxtractor
+            # run pyinstxtractor
             result = subprocess.run(
                 [sys.executable, str(self.extractor_path), str(target)],
                 cwd=output_dir,
@@ -79,15 +70,5 @@ class ExtractorEngine:
 
 
 def extract_executable(target: Path, output_dir: Path) -> bool:
-    """
-    High-level function to extract Python executable.
-
-    Args:
-        target: Path to executable
-        output_dir: Output directory
-
-    Returns:
-        True if successful
-    """
     engine = ExtractorEngine()
     return engine.extract(target, output_dir)

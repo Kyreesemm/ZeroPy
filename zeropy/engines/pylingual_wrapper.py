@@ -1,15 +1,17 @@
-"""Simple PyLingual wrapper for direct usage"""
+# Coded by Kyreesemm (KRM Tech Software), 2026
+# This is an open-source project hosted and maintained on GitHub.
+# Distributed under the terms of the GPL-3.0 License
 
 import os
 import sys
 from pathlib import Path
 from typing import Optional
 
-# КРИТИЧНО: Устанавливаем переменные окружения ДО любых импортов
+# critical: set environment variables BEFORE any imports
 MODELS_DIR = Path(__file__).parent.parent.parent / "models"
 MODELS_DIR.mkdir(parents=True, exist_ok=True)
 
-# Устанавливаем все возможные переменные окружения для HuggingFace
+# set all possible environment variables for HuggingFace
 os.environ['HF_HOME'] = str(MODELS_DIR)
 os.environ['TRANSFORMERS_CACHE'] = str(MODELS_DIR)
 os.environ['HF_HUB_CACHE'] = str(MODELS_DIR)
@@ -18,46 +20,35 @@ os.environ['HF_DATASETS_CACHE'] = str(MODELS_DIR)
 os.environ['HUGGINGFACE_HUB_CACHE'] = str(MODELS_DIR)
 os.environ['XDG_CACHE_HOME'] = str(MODELS_DIR)
 
-# Отключаем telemetry и прогресс-бары
+# disable telemetry and progress bars
 os.environ['HF_HUB_DISABLE_PROGRESS_BARS'] = '1'
 os.environ['HF_HUB_DISABLE_TELEMETRY'] = '1'
-os.environ['HF_HUB_OFFLINE'] = '1'  # Принудительно использовать только локальные модели
+os.environ['HF_HUB_OFFLINE'] = '1'
 
-# Добавляем PyLingual в путь ПОСЛЕ установки переменных окружения
+# add PyLingual to path AFTER setting environment variables
 PYLINGUAL_PATH = Path(__file__).parent.parent.parent / "sources" / "pylingual"
 if PYLINGUAL_PATH.exists():
     sys.path.insert(0, str(PYLINGUAL_PATH))
 
 
 def decompile_file(pyc_path: Path, output_path: Path) -> bool:
-    """
-    Decompile a .pyc file using PyLingual.
-
-    Args:
-        pyc_path: Path to .pyc file
-        output_path: Path to output .py file
-
-    Returns:
-        True if successful
-    """
     try:
         print("[1/5] Loading PyLingual modules...", file=sys.stderr, flush=True)
 
-        # Импортируем необходимые модули
+        # import necessary modules
         from pylingual.decompiler import Decompiler
         from pylingual.editable_bytecode import PYCFile
         from pylingual.models import load_models
 
         print("[2/5] Loading .pyc file...", file=sys.stderr, flush=True)
 
-        # Патчим PYCFile для работы с новой версией xdis
+        # patch PYCFile to work with new xdis version
         import pylingual.editable_bytecode.PYCFile as pyc_module
         from xdis.load import load_module
 
         original_init = PYCFile.__init__
 
         def patched_init(self, source, name_prefix=None):
-            """Патченная версия __init__ для работы с новой xdis"""
             from pylingual.utils.version import PythonVersion
             from pylingual.editable_bytecode import EditableBytecode
             import xdis.opcodes
@@ -77,7 +68,7 @@ def decompile_file(pyc_path: Path, output_path: Path) -> bool:
             elif source is not None:
                 result = load_module(source)
 
-            # Обрабатываем любое количество возвращаемых значений
+            # handle any number of returned values
             if len(result) >= 7:
                 version, self.timestamp, self.magic, self.code, self.ispypy, self.source_size, self.sip_hash = result[:7]
             else:
@@ -94,35 +85,33 @@ def decompile_file(pyc_path: Path, output_path: Path) -> bool:
                 name_prefix=name_prefix,
             )
 
-        # Применяем патч
+        # apply patch
         PYCFile.__init__ = patched_init
 
-        # Патчим CFG для исправления багов с удалением несуществующих рёбер
+        # patch CFG to fix bugs with removing non-existent edges
         from pylingual.control_flow_reconstruction.cfg import CFG
         import networkx as nx
         import itertools
         from pylingual.control_flow_reconstruction.cfg import EdgeKind
 
         def patched_create_dominator_tree(self):
-            """Патченная версия _create_dominator_tree с проверкой существования ребра"""
             self._dt = nx.create_empty_copy(self)
             self._dt.add_edges_from(nx.immediate_dominators(self, self.start).items())
 
-            # Проверяем существование ребра перед удалением
+            # check if edge exists before removing
             if self._dt.has_edge(self.start, self.start):
                 self._dt.remove_edge(self.start, self.start)
 
             self._dr = nx.transitive_closure_dag(self._dt.reverse())
 
         def patched_cdg(self):
-            """Патченная версия cdg с проверкой существования ребра"""
             self.add_nodes_from([self.start, self.end])
             self.add_edges_from((self.start, n, EdgeKind.Meta.prop()) for n in self.nodes if self.in_degree(n) == 0)
             self.add_edges_from((n, self.end, EdgeKind.Meta.prop()) for n in self.nodes if all(e["kind"] is EdgeKind.Exception for _, _, e in self.out_edges(n, data=True)))
             pdt = nx.create_empty_copy(self)
             pdt.add_edges_from((B, A) for A, B in nx.immediate_dominators(self.reverse(), self.end).items())
 
-            # Проверяем существование ребра перед удалением
+            # check if edge exists before removing
             if pdt.has_edge(self.end, self.end):
                 pdt.remove_edge(self.end, self.end)
 
@@ -139,7 +128,7 @@ def decompile_file(pyc_path: Path, output_path: Path) -> bool:
         CFG._create_dominator_tree = patched_create_dominator_tree
         CFG.cdg = patched_cdg
 
-        # Загружаем .pyc файл
+        # load .pyc file
         pyc = PYCFile(str(pyc_path))
 
         print(f"    Detected Python version: {pyc.version}", file=sys.stderr, flush=True)
@@ -147,7 +136,7 @@ def decompile_file(pyc_path: Path, output_path: Path) -> bool:
         print("[3/5] Loading ML models from local cache...", file=sys.stderr, flush=True)
         print(f"    Models directory: {MODELS_DIR}", file=sys.stderr, flush=True)
 
-        # Проверяем наличие моделей локально
+        # check for models locally
         version_str = f"{pyc.version[0]}.{pyc.version[1]}"
         expected_model_dirs = list(MODELS_DIR.glob(f"models--*"))
         if expected_model_dirs:
@@ -155,17 +144,17 @@ def decompile_file(pyc_path: Path, output_path: Path) -> bool:
         else:
             print("    WARNING: No cached models found! Models will be downloaded.", file=sys.stderr, flush=True)
 
-        # Путь к конфигу PyLingual
+        # path to PyLingual config
         config_path = PYLINGUAL_PATH / "pylingual" / "decompiler_config.yaml"
 
-        # Загружаем модели (должны использовать локальный кэш)
+        # load models (should use local cache)
         segmenter, translator = load_models(config_file=config_path, version=pyc.version)
 
         print("    Models loaded successfully", file=sys.stderr, flush=True)
 
         print("[4/5] Decompiling bytecode...", file=sys.stderr, flush=True)
 
-        # Создаём декомпилятор
+        # create decompiler
         decompiler = Decompiler(
             pyc=pyc,
             segmenter=segmenter,
@@ -175,12 +164,12 @@ def decompile_file(pyc_path: Path, output_path: Path) -> bool:
             trust_lnotab=True
         )
 
-        # Декомпилируем (используем __call__, не decompile)
+        # decompile (use __call__, not decompile)
         result = decompiler()
 
         print("[5/5] Saving result...", file=sys.stderr, flush=True)
 
-        # Сохраняем результат
+        # save result
         output_path.parent.mkdir(parents=True, exist_ok=True)
         with open(output_path, 'w', encoding='utf-8') as f:
             f.write(result.decompiled_source)

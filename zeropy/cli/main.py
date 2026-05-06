@@ -1,4 +1,6 @@
-"""Command-line interface for ZeroPy"""
+# Coded by Kyreesemm (KRM Tech Software), 2026
+# This is an open-source project hosted and maintained on GitHub.
+# Distributed under the terms of the GPL-3.0 License
 
 import click
 from pathlib import Path
@@ -29,7 +31,6 @@ def cli(verbose: bool, log_file: str):
               default='auto', help='Decompiler engine to use')
 @click.option('--output', '-o', type=click.Path(), help='Output directory')
 def decompile(target: str, engine: str, output: str):
-    """Decompile Python bytecode to source code"""
     target_path = Path(target)
     logger.info(f"[bold cyan]Decompiling:[/bold cyan] {target_path}")
 
@@ -49,7 +50,6 @@ def decompile(target: str, engine: str, output: str):
 @click.argument('target', type=click.Path(exists=True))
 @click.option('--output', '-o', type=click.Path(), help='Output directory')
 def extract(target: str, output: str):
-    """Extract Python executable (PyInstaller, Nuitka, etc.)"""
     target_path = Path(target)
     logger.info(f"[bold cyan]Extracting:[/bold cyan] {target_path}")
 
@@ -69,7 +69,6 @@ def extract(target: str, output: str):
 @click.argument('target', type=click.Path(exists=True))
 @click.option('--output', '-o', type=click.Path(), help='Output directory')
 def auto(target: str, output: str):
-    """Automatic reverse engineering (analyze → extract → decompile)"""
     target_path = Path(target)
     console.print(f"[bold magenta]ZeroPy Auto-RE Mode[/bold magenta]")
     console.print(f"Target: {target_path}\n")
@@ -81,27 +80,24 @@ def auto(target: str, output: str):
 
 @cli.command()
 def cui():
-    """Launch interactive Console User Interface"""
     from zeropy.cui.menu import launch_cui
     launch_cui()
 
 
 @cli.group()
 def models():
-    """Manage PyLingual ML models"""
     pass
 
 
 @models.command('list')
 def models_list():
-    """List all available PyLingual models"""
     from zeropy.engines.model_manager import get_model_manager
     from rich.table import Table
 
     manager = get_model_manager()
     all_models = manager.get_available_models()
 
-    # Group by Python version
+    # group by Python version
     versions = {}
     for model in all_models:
         if model.python_version not in versions:
@@ -114,7 +110,7 @@ def models_list():
     table.add_column("Status", style="white")
     table.add_column("Size", style="magenta")
 
-    # Сортируем версии по порядку
+    # sort versions by order
     sorted_versions = sorted(versions.keys(), key=lambda v: tuple(map(int, v.split('.'))))
 
     for version in sorted_versions:
@@ -134,7 +130,6 @@ def models_list():
 
     console.print(table)
 
-    # Summary
     summary = manager.get_summary()
     console.print(f"\n[bold]Total:[/bold] {summary['downloaded_models']}/{summary['total_models']} models downloaded")
     console.print(f"[bold]Total size:[/bold] {summary['total_size_mb']:.1f} MB")
@@ -144,7 +139,6 @@ def models_list():
 @models.command('download')
 @click.argument('versions', nargs=-1, required=True)
 def models_download(versions):
-    """Download models for specific Python versions (e.g., 3.10 3.11)"""
     from zeropy.engines.model_manager import get_model_manager
     from rich.progress import Progress, TextColumn, BarColumn, TimeElapsedColumn
     import logging
@@ -154,7 +148,7 @@ def models_download(versions):
 
     manager = get_model_manager()
 
-    # Collect models to download
+    # collect models to download
     to_download = []
     for version in versions:
         models = manager.get_models_by_python_version(version)
@@ -181,13 +175,13 @@ def models_download(versions):
         TimeElapsedColumn(),
         console=console,
         transient=False,
-        refresh_per_second=4  # Ограничиваем частоту обновления
+        refresh_per_second=4
     ) as progress:
         for model in to_download:
             task = progress.add_task(f"  {model.display_name}", total=100)
 
             def update_progress(current, total, desc):
-                # Убираем Rich markup из description для стабильности
+                # remove Rich markup from description for stability
                 clean_desc = desc.replace("[green]", "").replace("[/green]", "").replace("[red]", "").replace("[/red]", "")
                 progress.update(task, completed=current, description=f"  {clean_desc}")
 
@@ -215,7 +209,7 @@ def models_delete(versions, yes):
 
     manager = get_model_manager()
 
-    # Collect models to delete
+    # collect models to delete
     to_delete = []
     for version in versions:
         models = manager.get_models_by_python_version(version)
@@ -227,7 +221,7 @@ def models_delete(versions, yes):
         console.print("[yellow]No downloaded models found for specified versions[/yellow]")
         return
 
-    # Show what will be deleted
+    # show what will be deleted
     console.print("[bold]Models to delete:[/bold]")
     for model in to_delete:
         size = manager.get_model_size(model)
@@ -238,7 +232,7 @@ def models_delete(versions, yes):
             console.print("[yellow]Cancelled[/yellow]")
             return
 
-    # Delete models
+    # delete models
     for model in to_delete:
         if manager.delete_model(model):
             console.print(f"[green]✓[/green] Deleted {model.display_name}")
@@ -248,7 +242,6 @@ def models_delete(versions, yes):
 
 @models.command('info')
 def models_info():
-    """Show models summary and statistics"""
     from zeropy.engines.model_manager import get_model_manager
 
     manager = get_model_manager()
@@ -261,7 +254,7 @@ def models_info():
     console.print(f"[bold]Not downloaded:[/bold] {summary['total_models'] - summary['downloaded_models']}")
     console.print(f"[bold]Total size:[/bold] {summary['total_size_mb']:.1f} MB\n")
 
-    # Per-version breakdown
+    # per-version breakdown
     console.print("[bold]By Python version:[/bold]")
     for version, stats in sorted(summary['versions'].items()):
         status = f"{stats['downloaded']}/{stats['total']}"
@@ -269,7 +262,6 @@ def models_info():
 
 
 def main():
-    """Entry point for CLI"""
     cli()
 
 

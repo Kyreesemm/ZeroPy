@@ -1,4 +1,6 @@
-"""Decompiler engine wrapper for PyLingual and legacy decompilers"""
+# Coded by Kyreesemm (KRM Tech Software), 2026
+# This is an open-source project hosted and maintained on GitHub.
+# Distributed under the terms of the GPL-3.0 License
 
 from pathlib import Path
 from typing import Optional, Literal
@@ -15,14 +17,13 @@ EngineType = Literal['pylingual', 'uncompyle6', 'auto']
 
 
 class DecompilerEngine:
-    """Wrapper for multiple decompiler engines"""
 
     def __init__(self):
         self.pylingual_path = self._find_pylingual()
         self.uncompyle6_available = self._check_uncompyle6()
 
     def _find_pylingual(self) -> Optional[Path]:
-        """Locate PyLingual in sources directory"""
+        # locate PyLingual in sources directory
         sources_dir = Path(__file__).parent.parent.parent / "sources"
         pylingual_path = sources_dir / "pylingual" / "pylingual"
 
@@ -33,7 +34,7 @@ class DecompilerEngine:
         return None
 
     def _check_uncompyle6(self) -> bool:
-        """Check if uncompyle6 is available"""
+        # check if uncompyle6 is available
         try:
             result = subprocess.run(
                 ['uncompyle6', '--version'],
@@ -45,20 +46,10 @@ class DecompilerEngine:
             return False
 
     def select_engine(self, bytecode_path: Path, preferred: EngineType = 'auto') -> str:
-        """
-        Select best decompiler engine based on Python version.
-
-        Args:
-            bytecode_path: Path to .pyc file
-            preferred: Preferred engine or 'auto'
-
-        Returns:
-            Selected engine name
-        """
         if preferred != 'auto':
             return preferred
 
-        # Read magic number to detect Python version
+        # read magic number to detect Python version
         try:
             with open(bytecode_path, 'rb') as f:
                 magic = f.read(4)
@@ -76,11 +67,10 @@ class DecompilerEngine:
         except Exception as e:
             logger.warning(f"Could not detect Python version: {e}")
 
-        # Default fallback
+        # default fallback
         return 'pylingual' if self.pylingual_path else 'uncompyle6'
 
     def decompile_with_pylingual(self, bytecode: Path, output: Path) -> bool:
-        """Decompile using PyLingual"""
         if not self.pylingual_path:
             logger.error("PyLingual not available")
             return False
@@ -89,15 +79,15 @@ class DecompilerEngine:
         logger.info("This may take 2-5 minutes on first run (downloading models)...")
 
         try:
-            # Используем наш wrapper для PyLingual
+            # use our wrapper for PyLingual
             wrapper_path = Path(__file__).parent / "pylingual_wrapper.py"
 
-            # Увеличиваем timeout до 10 минут для первого запуска
+            # increase timeout to 10 minutes for first run
             result = subprocess.run(
                 [sys.executable, str(wrapper_path), str(bytecode), str(output)],
                 capture_output=True,
                 text=True,
-                timeout=600  # 10 минут
+                timeout=600
             )
 
             if result.returncode == 0:
@@ -115,7 +105,6 @@ class DecompilerEngine:
             return False
 
     def decompile_with_uncompyle6(self, bytecode: Path, output: Path) -> bool:
-        """Decompile using uncompyle6"""
         if not self.uncompyle6_available:
             logger.error("uncompyle6 not available")
             return False
@@ -142,24 +131,13 @@ class DecompilerEngine:
             return False
 
     def decompile(self, bytecode: Path, output: Path, engine: EngineType = 'auto') -> bool:
-        """
-        Decompile bytecode using specified or auto-selected engine.
-
-        Args:
-            bytecode: Path to .pyc file
-            output: Output .py file path
-            engine: Engine to use
-
-        Returns:
-            True if successful
-        """
         selected_engine = self.select_engine(bytecode, engine)
 
         output.parent.mkdir(parents=True, exist_ok=True)
 
         if selected_engine == 'pylingual':
             success = self.decompile_with_pylingual(bytecode, output)
-            # Fallback только если engine='auto'
+            # fallback only if engine='auto'
             if not success and engine == 'auto' and self.uncompyle6_available:
                 logger.info("Trying fallback to uncompyle6...")
                 return self.decompile_with_uncompyle6(bytecode, output)
@@ -172,16 +150,5 @@ class DecompilerEngine:
 
 
 def decompile_bytecode(bytecode: Path, output: Path, engine: EngineType = 'auto') -> bool:
-    """
-    High-level function to decompile Python bytecode.
-
-    Args:
-        bytecode: Path to .pyc file
-        output: Output .py file
-        engine: Decompiler engine
-
-    Returns:
-        True if successful
-    """
     decompiler = DecompilerEngine()
     return decompiler.decompile(bytecode, output, engine)

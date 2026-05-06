@@ -1,4 +1,6 @@
-"""Logging utilities for ZeroPy"""
+# Coded by Kyreesemm (KRM Tech Software), 2026
+# This is an open-source project hosted and maintained on GitHub.
+# Distributed under the terms of the GPL-3.0 License
 
 import logging
 import sys
@@ -12,19 +14,18 @@ from rich._log_render import LogRender
 from datetime import datetime
 
 
-# Кастомная тема для логгера с желто-оранжевой палитрой
+# custom theme for logger with yellow-orange palette
 log_theme = Theme({
-    "logging.level.info": "#FFA500",      # Оранжевый для INFO
-    "logging.level.warning": "#FFD700",   # Желтый для WARNING
-    "logging.level.error": "#FF4500",     # Красно-оранжевый для ERROR
-    "logging.level.debug": "#FFB700",     # Светло-оранжевый для DEBUG
+    "logging.level.info": "#FFA500",
+    "logging.level.warning": "#FFD700",
+    "logging.level.error": "#FF4500",
+    "logging.level.debug": "#FFB700",
 })
 
 console = Console(highlight=False, theme=log_theme)
 
 
 class ZeroPyLogRender(LogRender):
-    """Кастомный рендерер логов с желто-оранжевой палитрой"""
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -58,9 +59,9 @@ class ZeroPyLogRender(LogRender):
                 log_time_text = time_format(log_time_display)
             else:
                 time_str = log_time_display.strftime(time_format)
-                # Проверяем, совпадает ли время с предыдущим
+                # check if time matches previous
                 if time_str == self._last_time:
-                    log_time_text = Text(" " * len(time_str))  # Пустое место вместо времени
+                    log_time_text = Text(" " * len(time_str))
                 else:
                     log_time_text = Text(time_str)
                     log_time_text.stylize("#FFB700")
@@ -77,7 +78,6 @@ class ZeroPyLogRender(LogRender):
 
 
 class ZeroPyRichHandler(RichHandler):
-    """Кастомный RichHandler с желто-оранжевой палитрой"""
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -95,37 +95,26 @@ def setup_logger(
     level: int = logging.INFO,
     log_file: Optional[Path] = None
 ) -> logging.Logger:
-    """
-    Setup logger with rich formatting.
-
-    Args:
-        name: Logger name
-        level: Logging level
-        log_file: Optional file path for logging
-
-    Returns:
-        Configured logger instance
-    """
     logger = logging.getLogger(name)
     logger.setLevel(level)
 
-    # Clear existing handlers
+    # clear existing handlers
     logger.handlers.clear()
 
-    # Rich console handler с кастомным рендерером
+    # rich console handler with custom renderer
     console_handler = ZeroPyRichHandler(
         console=console,
         show_time=True,
         show_path=False,
         markup=True,
         log_time_format="[%m/%d/%y %H:%M:%S]",
-        highlighter=None  # Отключаем подсветку синтаксиса
+        highlighter=None
     )
     console_handler.setLevel(level)
 
     logger.addHandler(console_handler)
 
-    # File handler if specified
+    # file handler if specified
     if log_file:
         log_file.parent.mkdir(parents=True, exist_ok=True)
         file_handler = logging.FileHandler(log_file)
@@ -140,5 +129,4 @@ def setup_logger(
 
 
 def get_logger(name: str = "zeropy") -> logging.Logger:
-    """Get existing logger or create new one"""
     return logging.getLogger(name)

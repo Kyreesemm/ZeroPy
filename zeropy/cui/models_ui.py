@@ -1,4 +1,6 @@
-"""Model Manager UI for CUI"""
+# Coded by Kyreesemm (KRM Tech Software), 2026
+# This is an open-source project hosted and maintained on GitHub.
+# Distributed under the terms of the GPL-3.0 License
 
 from pathlib import Path
 from rich.console import Console
@@ -11,7 +13,6 @@ console = Console(highlight=False)
 
 
 def mode_model_manager():
-    """Model Manager mode"""
     from zeropy.engines.model_manager import get_model_manager
 
     manager = get_model_manager()
@@ -47,7 +48,7 @@ def mode_model_manager():
         table.add_column("Statement", style="white")
         table.add_column("Status", style="white")
 
-        # Сортируем версии по порядку
+        # sort versions by order
         sorted_versions = sorted(versions.keys(), key=lambda v: tuple(map(int, v.split('.'))))
 
         for version in sorted_versions:
@@ -58,7 +59,6 @@ def mode_model_manager():
             seg_model = next((m for m in models if m.model_type == "segmenter"), None)
             stmt_model = next((m for m in models if m.model_type == "statement"), None)
 
-            # Цветные статусы вместо символов
             if seg_model and seg_model.status.value == "downloaded":
                 seg_status = "[green]Downloaded[/green]"
             else:
@@ -126,7 +126,6 @@ def mode_model_manager():
 
 
 def download_models_ui(manager, versions):
-    """UI for downloading models"""
     console.print("\n")
     show_section_header("Download Models")
 
@@ -134,7 +133,7 @@ def download_models_ui(manager, versions):
     console.print("\n[#FFD700]Available Python versions:[/#FFD700]")
     available = []
 
-    # Сортируем версии по порядку
+    # sort versions by order
     sorted_versions = sorted(versions.keys(), key=lambda v: tuple(map(int, v.split('.'))))
 
     for version in sorted_versions:
@@ -202,13 +201,13 @@ def download_models_ui(manager, versions):
         TimeElapsedColumn(),
         console=console,
         transient=False,
-        refresh_per_second=4  # Ограничиваем частоту обновления
+        refresh_per_second=4  # limit update frequency
     ) as progress:
         for model in to_download:
             task = progress.add_task(f"  {model.display_name}", total=100)
 
             def update_progress(current, total, desc):
-                # Убираем Rich markup из description для стабильности
+                # remove Rich markup from description for stability
                 clean_desc = desc.replace("[green]", "").replace("[/green]", "").replace("[red]", "").replace("[/red]", "")
                 progress.update(task, completed=current, description=f"  {clean_desc}")
 
@@ -230,7 +229,6 @@ def download_models_ui(manager, versions):
 
 
 def delete_models_ui(manager, versions):
-    """UI for deleting models"""
     console.print("\n")
     show_section_header("Delete Models")
 
@@ -238,7 +236,7 @@ def delete_models_ui(manager, versions):
     console.print("\n[#FFD700]Downloaded Python versions:[/#FFD700]")
     available = []
 
-    # Сортируем версии по порядку
+    # sort versions by order
     sorted_versions = sorted(versions.keys(), key=lambda v: tuple(map(int, v.split('.'))))
 
     for version in sorted_versions:
