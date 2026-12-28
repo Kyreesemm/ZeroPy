@@ -33,6 +33,7 @@ dependencies = [
     "tqdm",
     "pyyaml>=6.0",
     "huggingface-hub",
+    "redis",
     "torch",
     "transformers==4.46.1",
     "uncompyle6>=3.9.0",

@@ -15,6 +15,7 @@ requests
 tqdm
 pyyaml>=6.0
 huggingface-hub
+redis
 torch
 transformers==4.46.1
 

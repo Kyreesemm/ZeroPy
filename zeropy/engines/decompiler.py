@@ -27,10 +27,10 @@ class DecompilerEngine:
         sources_dir = Path(__file__).parent.parent.parent / "sources"
         pylingual_path = sources_dir / "pylingual" / "pylingual"
 
-        if pylingual_path.exists():
+        if (pylingual_path / "__init__.py").is_file() and (pylingual_path / "decompiler_config.yaml").is_file():
             return pylingual_path
 
-        logger.warning("PyLingual not found in sources/")
+        logger.warning("PyLingual not installed. Run 'zeropy pylingual install' to download it.")
         return None
 
     def _check_uncompyle6(self) -> bool:
