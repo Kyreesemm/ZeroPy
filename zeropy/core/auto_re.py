@@ -21,6 +21,7 @@ class AutoReverseEngineer:
     def __init__(self, target: Path, output_dir: Path):
         self.target = target
         self.output_dir = output_dir
+        self.extract_dir: Path | None = None
         self.extracted_files: List[Path] = []
         self.decompiled_files: List[Path] = []
 
@@ -39,6 +40,7 @@ class AutoReverseEngineer:
 
         console.print("\n[bold cyan]Step 2:[/bold cyan] Extracting executable...")
         extract_dir = self.output_dir / "extracted"
+        self.extract_dir = extract_dir
 
         with Progress(
             SpinnerColumn(),
@@ -92,7 +94,12 @@ class AutoReverseEngineer:
             )
 
             for pyc_file in files_to_decompile:
-                output_file = decompile_dir / f"{pyc_file.stem}.py"
+                if file_type != FileType.PYTHON_BYTECODE and self.extract_dir is not None:
+                    rel_path = pyc_file.relative_to(self.extract_dir).with_suffix('.py')
+                    output_file = decompile_dir / rel_path
+                else:
+                    output_file = decompile_dir / f"{pyc_file.stem}.py"
+                output_file.parent.mkdir(parents=True, exist_ok=True)
                 if decompile_bytecode(pyc_file, output_file):
                     self.decompiled_files.append(output_file)
                     success_count += 1

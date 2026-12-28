@@ -23,7 +23,7 @@ os.environ['XDG_CACHE_HOME'] = str(MODELS_DIR)
 # disable telemetry and progress bars
 os.environ['HF_HUB_DISABLE_PROGRESS_BARS'] = '1'
 os.environ['HF_HUB_DISABLE_TELEMETRY'] = '1'
-os.environ['HF_HUB_OFFLINE'] = '1'
+os.environ.setdefault('HF_HUB_OFFLINE', '1')
 
 # add PyLingual to path AFTER setting environment variables
 PYLINGUAL_PATH = Path(__file__).parent.parent.parent / "sources" / "pylingual"
@@ -44,7 +44,7 @@ def decompile_file(pyc_path: Path, output_path: Path) -> bool:
 
         # patch PYCFile to work with new xdis version
         import pylingual.editable_bytecode.PYCFile as pyc_module
-        from xdis.load import load_module
+        from xdis.load import load_module, load_module_from_file_object
 
         original_init = PYCFile.__init__
 
@@ -136,13 +136,24 @@ def decompile_file(pyc_path: Path, output_path: Path) -> bool:
         print("[3/5] Loading ML models from local cache...", file=sys.stderr, flush=True)
         print(f"    Models directory: {MODELS_DIR}", file=sys.stderr, flush=True)
 
-        # check for models locally
-        version_str = f"{pyc.version[0]}.{pyc.version[1]}"
-        expected_model_dirs = list(MODELS_DIR.glob(f"models--*"))
+        # check for cached models matching the detected Python version
+        version_tag = f"py{pyc.version[0]}{pyc.version[1]}"
+        expected_model_dirs = [
+            d for d in MODELS_DIR.glob(f"models--*--{version_tag}-*")
+            if (d / "snapshots").exists() and any((d / "snapshots").iterdir())
+        ]
         if expected_model_dirs:
-            print(f"    Found {len(expected_model_dirs)} cached models", file=sys.stderr, flush=True)
+            print(f"    Found {len(expected_model_dirs)} cached model component(s) for Python {pyc.version[0]}.{pyc.version[1]}", file=sys.stderr, flush=True)
+        elif os.environ.get('HF_HUB_OFFLINE') == '1':
+            print(
+                f"    ERROR: No cached models found for Python {pyc.version[0]}.{pyc.version[1]}. "
+                f"Run 'zeropy models download {pyc.version[0]}.{pyc.version[1]}' first (or use Model Manager in CUI).",
+                file=sys.stderr,
+                flush=True,
+            )
+            return False
         else:
-            print("    WARNING: No cached models found! Models will be downloaded.", file=sys.stderr, flush=True)
+            print(f"    WARNING: No cached models found for Python {pyc.version[0]}.{pyc.version[1]}; attempting download.", file=sys.stderr, flush=True)
 
         # path to PyLingual config
         config_path = PYLINGUAL_PATH / "pylingual" / "decompiler_config.yaml"

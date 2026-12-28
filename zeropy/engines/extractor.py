@@ -46,7 +46,7 @@ class ExtractorEngine:
         try:
             # run pyinstxtractor
             result = subprocess.run(
-                [sys.executable, str(self.extractor_path), str(target)],
+                [sys.executable, str(self.extractor_path), str(target.resolve())],
                 cwd=output_dir,
                 capture_output=True,
                 text=True,

@@ -55,8 +55,10 @@ class DecompilerEngine:
                 magic = f.read(4)
             py_version = get_python_version_from_magic(magic)
 
-            if py_version and float(py_version) >= 3.10:
-                if self.pylingual_path:
+            if py_version:
+                base_version = py_version.split('/')[0]
+                version_tuple = tuple(int(part) for part in base_version.split('.')[:2])
+                if version_tuple >= (3, 10) and self.pylingual_path:
                     logger.info(f"Python {py_version} detected, using PyLingual")
                     return 'pylingual'
 
@@ -76,7 +78,7 @@ class DecompilerEngine:
             return False
 
         logger.info(f"Starting PyLingual decompilation: {bytecode.name}")
-        logger.info("This may take 2-5 minutes on first run (downloading models)...")
+        logger.info("This may take a moment while loading ML models...")
 
         try:
             # use our wrapper for PyLingual
