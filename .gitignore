@@ -36,6 +36,7 @@ htmlcov/
 *~
 
 no-public/
+sources/pylingual/
 models/*
 !models/.gitkeep
 trains/
