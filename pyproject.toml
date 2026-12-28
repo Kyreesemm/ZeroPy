@@ -31,6 +31,8 @@ dependencies = [
     "pydot",
     "requests",
     "tqdm",
+    "pyyaml>=6.0",
+    "huggingface-hub",
     "torch",
     "transformers==4.46.1",
     "uncompyle6>=3.9.0",
