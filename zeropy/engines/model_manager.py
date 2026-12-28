@@ -153,254 +153,220 @@ class PyLingualModelManager:
 
         return ModelStatus.NOT_DOWNLOADED
 
-    def download_model(self, model: ModelInfo, progress_callback=None) -> bool:
-        
+    def _get_repo_size_bytes(self, repo_id: str, revision: Optional[str] = None) -> Optional[int]:
         try:
-            # lazy import to avoid loading heavy dependencies
+            from huggingface_hub import HfApi
+
+            info = HfApi().model_info(
+                repo_id=repo_id,
+                revision=revision or "main",
+                files_metadata=True,
+            )
+            total = sum((getattr(s, "size", None) or 0) for s in (info.siblings or []))
+            return total if total > 0 else None
+        except Exception:
+            return None
+
+    @staticmethod
+    def _format_bytes_mb(num_bytes: int) -> str:
+        return f"{num_bytes / (1024 * 1024):.1f} MB"
+
+    @staticmethod
+    def _format_eta(seconds: int) -> str:
+        if seconds < 0:
+            return "..."
+        if seconds >= 60:
+            return f"{seconds // 60}m {seconds % 60}s"
+        return f"{seconds}s"
+
+    def _get_dir_size_bytes(self, path: Path) -> int:
+        if not path.exists():
+            return 0
+        total = 0
+        for f in path.rglob('*'):
+            try:
+                if f.is_file():
+                    total += f.stat().st_size
+            except OSError:
+                continue
+        return total
+
+    def download_model(self, model: ModelInfo, progress_callback=None) -> bool:
+        try:
             import logging
             import warnings
-            import os
             import threading
             import time
-            import sys
-            from io import StringIO
 
-            # completely disable all logs and warnings
-            logging.getLogger("huggingface_hub").setLevel(logging.CRITICAL)
-            logging.getLogger("huggingface_hub").disabled = True
-            logging.getLogger("transformers").setLevel(logging.CRITICAL)
-            logging.getLogger("transformers").disabled = True
-            logging.getLogger("filelock").setLevel(logging.CRITICAL)
-            logging.getLogger("filelock").disabled = True
-            logging.getLogger("urllib3").setLevel(logging.CRITICAL)
-            logging.getLogger("urllib3").disabled = True
-            logging.getLogger("requests").setLevel(logging.CRITICAL)
-            logging.getLogger("requests").disabled = True
-            logging.getLogger("tqdm").setLevel(logging.CRITICAL)
-            logging.getLogger("tqdm").disabled = True
+            for logger_name in (
+                "huggingface_hub",
+                "transformers",
+                "filelock",
+                "urllib3",
+                "requests",
+                "tqdm",
+            ):
+                lib_logger = logging.getLogger(logger_name)
+                lib_logger.setLevel(logging.CRITICAL)
+                lib_logger.disabled = True
 
-            # disable warnings
             warnings.filterwarnings('ignore')
 
-            # disable tqdm via environment variable
             os.environ['HF_HUB_DISABLE_PROGRESS_BARS'] = '1'
             os.environ['HF_HUB_DISABLE_TELEMETRY'] = '1'
             os.environ['HF_HUB_DISABLE_IMPLICIT_TOKEN'] = '1'
             os.environ['HF_HUB_VERBOSITY'] = 'error'
             os.environ['TQDM_DISABLE'] = '1'
 
-            # patch tqdm to output nothing
-            try:
-                import tqdm as tqdm_module
-                from threading import RLock
+            from threading import RLock
 
-                class SilentTqdm:
-                    _lock = RLock()
+            class SilentTqdm:
+                _lock = RLock()
 
-                    def __init__(self, *args, **kwargs):
-                        self.n = 0
-                        self.total = kwargs.get('total', 0)
-                        self.disable = True
+                def __init__(self, *args, **kwargs):
+                    self.n = 0
+                    self.total = kwargs.get('total', 0)
+                    self.disable = True
 
-                    def __enter__(self):
-                        return self
+                def __enter__(self):
+                    return self
 
-                    def __exit__(self, *args):
-                        pass
+                def __exit__(self, *args):
+                    pass
 
-                    def update(self, *args, **kwargs):
-                        pass
+                def update(self, *args, **kwargs):
+                    pass
 
-                    def close(self):
-                        pass
+                def close(self):
+                    pass
 
-                    def set_description(self, *args, **kwargs):
-                        pass
+                def set_description(self, *args, **kwargs):
+                    pass
 
-                    def set_postfix(self, *args, **kwargs):
-                        pass
+                def set_postfix(self, *args, **kwargs):
+                    pass
 
-                    @classmethod
-                    def get_lock(cls):
-                        return cls._lock
+                @classmethod
+                def get_lock(cls):
+                    return cls._lock
 
-                    @classmethod
-                    def set_lock(cls, lock):
-                        cls._lock = lock
+                @classmethod
+                def set_lock(cls, lock):
+                    cls._lock = lock
 
-                    def __iter__(self):
-                        return iter([])
+                def __iter__(self):
+                    return iter([])
 
-                    def __len__(self):
-                        return 0
+                def __len__(self):
+                    return 0
 
-                tqdm_module.tqdm = SilentTqdm
-                tqdm_module.std.tqdm = SilentTqdm
-                if hasattr(tqdm_module, 'auto'):
-                    tqdm_module.auto.tqdm = SilentTqdm
-            except:
-                pass
-
-            # now import huggingface_hub after tqdm patch
             from huggingface_hub import snapshot_download
 
             if progress_callback:
-                progress_callback(0, 100, f"Starting download: {model.display_name}")
+                progress_callback(0, 100, f"Preparing {model.display_name}...")
 
-            # path to model cache
-            hf_cache_name = f"models--{model.repo_id.replace('/', '--')}"
-            model_cache_path = self.models_dir / hf_cache_name
+            # query real repo sizes before downloading
+            model_total = self._get_repo_size_bytes(model.repo_id, model.revision)
+            tok_total = self._get_repo_size_bytes(model.tokenizer_repo) if model.tokenizer_repo else 0
 
-            # function for monitoring download progress with metrics
-            stop_monitoring = threading.Event()
-            start_time = time.time()
-
-            def monitor_download():
-                last_size = 0
-                last_time = start_time
-                speeds = []  # for speed averaging
-
-                while not stop_monitoring.is_set():
-                    if model_cache_path.exists():
-                        current_size = sum(f.stat().st_size for f in model_cache_path.rglob('*') if f.is_file())
-                        current_time = time.time()
-
-                        # calculate speed
-                        if current_size > last_size and current_time > last_time:
-                            speed = (current_size - last_size) / (current_time - last_time) / (1024 * 1024)  # MB/s
-                            speeds.append(speed)
-                            if len(speeds) > 5:  # average over last 5 measurements
-                                speeds.pop(0)
-                            avg_speed = sum(speeds) / len(speeds) if speeds else 0
-
-                            # approximate model size - 800 MB
-                            estimated_total = 800 * 1024 * 1024
-                            progress = min(int((current_size / estimated_total) * 50), 50)  # up to 50% for model
-
-                            # remaining time
-                            if avg_speed > 0:
-                                remaining_bytes = estimated_total - current_size
-                                eta_seconds = int(remaining_bytes / (avg_speed * 1024 * 1024))
-                                eta_str = f"{eta_seconds // 60}m {eta_seconds % 60}s" if eta_seconds >= 60 else f"{eta_seconds}s"
-                            else:
-                                eta_str = "calculating..."
-
-                            if progress_callback:
-                                progress_callback(
-                                    progress,
-                                    100,
-                                    f"Downloading {model.display_name} ({avg_speed:.1f} MB/s, ETA: {eta_str})"
-                                )
-
-                            last_size = current_size
-                            last_time = current_time
-
-                    time.sleep(0.3)  # update more frequently for smoother progress
-
-            # start monitoring in separate thread
-            monitor_thread = threading.Thread(target=monitor_download, daemon=True)
-            monitor_thread.start()
-
-            try:
-                # capture stderr and stdout to suppress any output
-                old_stderr = sys.stderr
-                old_stdout = sys.stdout
-                sys.stderr = StringIO()
-                sys.stdout = StringIO()
-
-                try:
-                    # download model to standard HuggingFace cache
-                    # max_workers=4 для параллельной загрузки файлов
-                    snapshot_download(
-                        repo_id=model.repo_id,
-                        revision=model.revision,
-                        cache_dir=str(self.models_dir),
-                        max_workers=4,  # parallel download
-                        tqdm_class=None
-                    )
-                finally:
-                    sys.stderr = old_stderr
-                    sys.stdout = old_stdout
-            finally:
-                stop_monitoring.set()
-                monitor_thread.join(timeout=1)
-
-            if progress_callback:
-                progress_callback(50, 100, f"Model downloaded, downloading tokenizer...")
-
-            # download tokenizer if needed
-            if model.tokenizer_repo:
-                tokenizer_cache_name = f"models--{model.tokenizer_repo.replace('/', '--')}"
-                tokenizer_cache_path = self.models_dir / tokenizer_cache_name
-
-                # monitoring for tokenizer
-                stop_monitoring = threading.Event()
+            def download_with_monitor(
+                repo_id: str,
+                revision: Optional[str],
+                label: str,
+                cache_path: Path,
+                total_bytes: Optional[int],
+                pct_start: int,
+                pct_span: int,
+            ):
+                stop_event = threading.Event()
                 start_time = time.time()
 
-                def monitor_tokenizer():
-                    last_size = 0
+                def monitor():
+                    last_size = self._get_dir_size_bytes(cache_path)
                     last_time = start_time
                     speeds = []
 
-                    while not stop_monitoring.is_set():
-                        if tokenizer_cache_path.exists():
-                            current_size = sum(f.stat().st_size for f in tokenizer_cache_path.rglob('*') if f.is_file())
-                            current_time = time.time()
+                    while not stop_event.is_set():
+                        current_size = self._get_dir_size_bytes(cache_path)
+                        now = time.time()
+                        dt = now - last_time
 
-                            if current_size > last_size and current_time > last_time:
-                                speed = (current_size - last_size) / (current_time - last_time) / (1024 * 1024)
-                                speeds.append(speed)
-                                if len(speeds) > 5:
-                                    speeds.pop(0)
-                                avg_speed = sum(speeds) / len(speeds) if speeds else 0
+                        if current_size > last_size and dt > 0:
+                            speed_mb = (current_size - last_size) / dt / (1024 * 1024)
+                            speeds.append(speed_mb)
+                            if len(speeds) > 5:
+                                speeds.pop(0)
+                            last_size = current_size
+                            last_time = now
 
-                                estimated_total = 50 * 1024 * 1024
-                                progress = 50 + min(int((current_size / estimated_total) * 50), 50)
+                        avg_speed = sum(speeds) / len(speeds) if speeds else 0.0
+                        downloaded_str = self._format_bytes_mb(current_size)
 
-                                if avg_speed > 0:
-                                    remaining_bytes = estimated_total - current_size
-                                    eta_seconds = int(remaining_bytes / (avg_speed * 1024 * 1024))
-                                    eta_str = f"{eta_seconds}s"
-                                else:
-                                    eta_str = "calculating..."
+                        if total_bytes and total_bytes > 0:
+                            ratio = min(current_size / total_bytes, 1.0)
+                            pct = pct_start + int(ratio * pct_span)
+                            total_str = self._format_bytes_mb(total_bytes)
+                            if avg_speed > 0:
+                                rem_bytes = max(total_bytes - current_size, 0)
+                                eta_str = self._format_eta(int(rem_bytes / (avg_speed * 1024 * 1024)))
+                                desc = f"{label} ({downloaded_str}/{total_str}, {avg_speed:.1f} MB/s, ETA: {eta_str})"
+                            else:
+                                desc = f"{label} ({downloaded_str}/{total_str})"
+                        else:
+                            pct = pct_start
+                            if avg_speed > 0:
+                                desc = f"{label} ({downloaded_str}, {avg_speed:.1f} MB/s)"
+                            else:
+                                desc = f"{label} ({downloaded_str})"
 
-                                if progress_callback:
-                                    progress_callback(
-                                        progress,
-                                        100,
-                                        f"Downloading tokenizer ({avg_speed:.1f} MB/s, ETA: {eta_str})"
-                                    )
+                        if progress_callback:
+                            progress_callback(min(pct, 99), 100, desc)
 
-                                last_size = current_size
-                                last_time = current_time
+                        stop_event.wait(0.3)
 
-                        time.sleep(0.3)
-
-                monitor_thread = threading.Thread(target=monitor_tokenizer, daemon=True)
+                monitor_thread = threading.Thread(target=monitor, daemon=True)
                 monitor_thread.start()
-
                 try:
-                    old_stderr = sys.stderr
-                    old_stdout = sys.stdout
-                    sys.stderr = StringIO()
-                    sys.stdout = StringIO()
-
-                    try:
-                        snapshot_download(
-                            repo_id=model.tokenizer_repo,
-                            cache_dir=str(self.models_dir),
-                            max_workers=4,  # parallel download
-                            tqdm_class=None
-                        )
-                    finally:
-                        sys.stderr = old_stderr
-                        sys.stdout = old_stdout
+                    kwargs = {
+                        "repo_id": repo_id,
+                        "cache_dir": str(self.models_dir),
+                        "max_workers": 4,  # parallel download
+                        "tqdm_class": SilentTqdm,
+                    }
+                    if revision:
+                        kwargs["revision"] = revision
+                    snapshot_download(**kwargs)
                 finally:
-                    stop_monitoring.set()
+                    stop_event.set()
                     monitor_thread.join(timeout=1)
 
+            model_cache_path = self.models_dir / f"models--{model.repo_id.replace('/', '--')}"
+            model_span = 85 if model.tokenizer_repo else 100
+
+            download_with_monitor(
+                repo_id=model.repo_id,
+                revision=model.revision,
+                label=model.display_name,
+                cache_path=model_cache_path,
+                total_bytes=model_total,
+                pct_start=0,
+                pct_span=model_span,
+            )
+
+            if model.tokenizer_repo:
+                tokenizer_cache_path = self.models_dir / f"models--{model.tokenizer_repo.replace('/', '--')}"
+                download_with_monitor(
+                    repo_id=model.tokenizer_repo,
+                    revision=None,
+                    label=f"{model.display_name} (tokenizer)",
+                    cache_path=tokenizer_cache_path,
+                    total_bytes=tok_total,
+                    pct_start=85,
+                    pct_span=15,
+                )
+
             if progress_callback:
-                progress_callback(100, 100, f"✓ {model.display_name} downloaded")
+                progress_callback(100, 100, f"{model.display_name} downloaded")
 
             # update status
             model.status = ModelStatus.DOWNLOADED
@@ -409,9 +375,8 @@ class PyLingualModelManager:
             return True
 
         except Exception as e:
-            # do not log error, only return via callback
             if progress_callback:
-                progress_callback(0, 100, f"✗ Failed: {str(e)}")
+                progress_callback(0, 100, f"Failed: {str(e)}")
             return False
 
     def delete_model(self, model: ModelInfo) -> bool:

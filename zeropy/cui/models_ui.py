@@ -86,7 +86,7 @@ def mode_model_manager():
         console.print(f"[#FFD700]Total size:[/#FFD700] {summary['total_size_mb']:.1f} MB")
         console.print(f"[#FFD700]Models directory:[/#FFD700] {summary['models_dir']}")
 
-        # Menu в 2 столбца
+        # two-column action menu
         from rich.columns import Columns
 
         left_menu = Table(show_header=False, box=None, padding=(0, 2))
@@ -194,6 +194,9 @@ def download_models_ui(manager, versions):
 
     start_time = time.time()
 
+    succeeded = 0
+    failed = 0
+
     with Progress(
         TextColumn("[progress.description]{task.description}"),
         BarColumn(bar_width=40, style="#FFD700", complete_style="#FFD700", finished_style="green"),
@@ -201,21 +204,21 @@ def download_models_ui(manager, versions):
         TimeElapsedColumn(),
         console=console,
         transient=False,
-        refresh_per_second=4  # limit update frequency
+        refresh_per_second=4
     ) as progress:
         for model in to_download:
             task = progress.add_task(f"  {model.display_name}", total=100)
 
             def update_progress(current, total, desc):
-                # remove Rich markup from description for stability
-                clean_desc = desc.replace("[green]", "").replace("[/green]", "").replace("[red]", "").replace("[/red]", "")
-                progress.update(task, completed=current, description=f"  {clean_desc}")
+                progress.update(task, completed=current, total=total, description=f"  {desc}")
 
             success = manager.download_model(model, progress_callback=update_progress)
 
             if success:
+                succeeded += 1
                 progress.update(task, completed=100, description=f"  [green]✓[/green] {model.display_name}")
             else:
+                failed += 1
                 progress.update(task, completed=0, description=f"  [red]✗[/red] {model.display_name} failed")
 
     elapsed_time = time.time() - start_time
@@ -223,7 +226,12 @@ def download_models_ui(manager, versions):
     seconds = int(elapsed_time % 60)
     time_str = f"{minutes}m {seconds}s" if minutes > 0 else f"{seconds}s"
 
-    console.print(f"\n[bold green]✓ Download complete: the download was completed in {time_str}![/bold green]")
+    if failed == 0:
+        console.print(f"\n[bold green]✓ Download complete: {succeeded} model(s) downloaded in {time_str}![/bold green]")
+    elif succeeded > 0:
+        console.print(f"\n[bold yellow]⚠ Partial download: {succeeded} succeeded, {failed} failed ({time_str})[/bold yellow]")
+    else:
+        console.print(f"\n[bold red]✗ Download failed: {failed} model(s) failed ({time_str})[/bold red]")
     console.print("\n")
     console.input("[dim]Press Enter to continue...[/dim]")
 
