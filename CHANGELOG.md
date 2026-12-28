@@ -5,6 +5,25 @@ All notable changes to ZeroPy are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- **Upstream PyLingual installer & updater** (`zeropy/engines/pylingual_installer.py`): downloads pinned `syssec-utd/pylingual` (`v0.1.0`, commit `11a1516d84a6c2aa71ec23fbd11e4b99dc8c4a86`) directly from GitHub, safely extracts only runtime files (`pylingual/` and `LICENSE`) while discarding extras (`demo.gif`, `dev_scripts/`, `tests/`, `uv.lock`, etc.), validates against path traversal, performs atomic backup/swap installation, and records `.zeropy_install.json` metadata.
+- **PyLingual CLI & CUI management**: added `zeropy pylingual status|install|update` commands (`zeropy/cli/main.py`) and action `4: Install / Update PyLingual` in CUI Model Manager (`zeropy/cui/models_ui.py`).
+- **Python 3.14 & 3.15 support**: upgraded PyLingual config to `v0.1.0` (models for Python 3.6–3.15, including `py313 v3`, `py314 v11`, `py315 v7`) and updated `zeropy/utils/file_detector.py` with accurate magic numbers and pre-release ranges for Python 3.13–3.15.
+- **Shared/LoRA model architecture groundwork** (`zeropy/engines/model_manager.py`, `zeropy/engines/pylingual_wrapper.py`): added support for parsing both `per_version` configs and upcoming `universal-model` (`shared` backbone + optional `ADAPTER`/`LORA` entries), safe shared-tokenizer deletion, and `load_models()` signature detection.
+- **Automated unit tests** (`tests/`): added unit tests for `PyLingualInstaller`, `PyLingualModelManager`, `file_detector`, and `DecompilerEngine.select_engine()`.
+- **Declared `redis` dependency** in `pyproject.toml` and `requirements.txt` (required by upstream PyLingual `v0.1.0`).
+
+### Changed
+- Removed vendored `sources/pylingual/` from git tracking and added it to `.gitignore`.
+- Updated `zeropy/engines/pylingual_wrapper.py` for PyLingual `v0.1.0`: removed obsolete NetworkX 3.6 `CFG` monkey-patches, kept a minimal `xdis 6.1.x` compatibility shim (preserving `uncompyle6` compatibility), added local `pythonX.Y` compilation fallback when `uv`/`uvx` is absent, and checked exact repo IDs from `decompiler_config.yaml`.
+- Updated `zeropy/engines/decompiler.py` to verify both `__init__.py` and `decompiler_config.yaml` and print install instructions when PyLingual is missing.
+
+### Fixed
+- **Double-counted model sizes** (`zeropy/engines/model_manager.py`): deduplicated files by `(st_dev, st_ino)` so HuggingFace `snapshots/` symlinks and `blobs/` are no longer counted twice (`2538.0 MB` instead of `5076.0 MB`).
+- **Python 3.13 & 3.14 magic number detection** (`zeropy/utils/file_detector.py`): fixed `3.13` (`3571` / `0x0DF3`) and `3.14` (`3627` / `0x0E2B`) magic numbers and added `3.15` (`3666` / `0x0E52`).
+
 ## [0.1.3] - 2026-12-29
 
 ### Fixed
