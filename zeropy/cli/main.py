@@ -5,6 +5,7 @@
 import click
 from pathlib import Path
 from rich.console import Console
+from zeropy import __version__
 from zeropy.utils.logger import setup_logger, get_logger
 from zeropy.utils.file_detector import detect_file_type, FileType
 
@@ -16,7 +17,7 @@ logger = get_logger()
 @click.group()
 @click.option('--verbose', '-v', is_flag=True, help='Enable verbose logging')
 @click.option('--log-file', type=click.Path(), help='Log to file')
-@click.version_option(version='0.1.2', prog_name='ZeroPy')
+@click.version_option(version=__version__, prog_name='ZeroPy')
 def cli(verbose: bool, log_file: str):
     """ZeroPy - Swiss Army Knife for Python Reverse Engineering"""
     import logging
@@ -29,7 +30,7 @@ def cli(verbose: bool, log_file: str):
 @click.argument('target', type=click.Path(exists=True))
 @click.option('--engine', '-e', type=click.Choice(['pylingual', 'uncompyle6', 'auto']),
               default='auto', help='Decompiler engine to use')
-@click.option('--output', '-o', type=click.Path(), help='Output directory')
+@click.option('--output', '-o', type=click.Path(), help='Output file path')
 def decompile(target: str, engine: str, output: str):
     target_path = Path(target)
     logger.info(f"[bold cyan]Decompiling:[/bold cyan] {target_path}")
@@ -40,8 +41,11 @@ def decompile(target: str, engine: str, output: str):
     if file_type == FileType.PYTHON_BYTECODE:
         from zeropy.engines.decompiler import decompile_bytecode
         output_path = Path(output) if output else target_path.parent / f"{target_path.stem}_decompiled.py"
-        decompile_bytecode(target_path, output_path, engine)
-        console.print(f"[green]✓[/green] Decompiled to: {output_path}")
+        if decompile_bytecode(target_path, output_path, engine):
+            console.print(f"[green]✓[/green] Decompiled to: {output_path}")
+        else:
+            console.print("[red]✗[/red] Decompilation failed")
+            raise SystemExit(1)
     else:
         console.print(f"[red]✗[/red] File type {file_type.value} is not bytecode. Use 'extract' first.")
 
@@ -59,8 +63,11 @@ def extract(target: str, output: str):
     if file_type in [FileType.PE_EXECUTABLE, FileType.ELF_EXECUTABLE]:
         from zeropy.engines.extractor import extract_executable
         output_path = Path(output) if output else target_path.parent / f"{target_path.stem}_extracted"
-        extract_executable(target_path, output_path)
-        console.print(f"[green]✓[/green] Extracted to: {output_path}")
+        if extract_executable(target_path, output_path):
+            console.print(f"[green]✓[/green] Extracted to: {output_path}")
+        else:
+            console.print("[red]✗[/red] Extraction failed")
+            raise SystemExit(1)
     else:
         console.print(f"[red]✗[/red] File type {file_type.value} is not an executable.")
 
@@ -168,6 +175,9 @@ def models_download(versions):
 
     start_time = time.time()
 
+    succeeded = 0
+    failed = 0
+
     with Progress(
         TextColumn("[progress.description]{task.description}"),
         BarColumn(bar_width=40, style="#FFD700", complete_style="#FFD700", finished_style="green"),
@@ -181,15 +191,15 @@ def models_download(versions):
             task = progress.add_task(f"  {model.display_name}", total=100)
 
             def update_progress(current, total, desc):
-                # remove Rich markup from description for stability
-                clean_desc = desc.replace("[green]", "").replace("[/green]", "").replace("[red]", "").replace("[/red]", "")
-                progress.update(task, completed=current, description=f"  {clean_desc}")
+                progress.update(task, completed=current, total=total, description=f"  {desc}")
 
             success = manager.download_model(model, progress_callback=update_progress)
 
             if success:
+                succeeded += 1
                 progress.update(task, completed=100, description=f"  [green]✓[/green] {model.display_name}")
             else:
+                failed += 1
                 progress.update(task, completed=0, description=f"  [red]✗[/red] {model.display_name} failed")
 
     elapsed_time = time.time() - start_time
@@ -197,7 +207,12 @@ def models_download(versions):
     seconds = int(elapsed_time % 60)
     time_str = f"{minutes}m {seconds}s" if minutes > 0 else f"{seconds}s"
 
-    console.print(f"\n[bold green]✓ Download complete: the download was completed in {time_str}![/bold green]")
+    if failed == 0:
+        console.print(f"\n[bold green]✓ Download complete: {succeeded} model(s) downloaded in {time_str}![/bold green]")
+    elif succeeded > 0:
+        console.print(f"\n[bold yellow]⚠ Partial download: {succeeded} succeeded, {failed} failed ({time_str})[/bold yellow]")
+    else:
+        console.print(f"\n[bold red]✗ Download failed: {failed} model(s) failed ({time_str})[/bold red]")
 
 
 @models.command('delete')

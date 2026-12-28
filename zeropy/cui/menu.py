@@ -10,6 +10,7 @@ from rich.table import Table
 from rich.text import Text
 from rich.columns import Columns
 from rich.align import Align
+from zeropy import __version__
 from zeropy.utils.file_detector import detect_file_type, get_file_metadata
 from zeropy.engines.extractor import extract_executable
 from zeropy.engines.decompiler import decompile_bytecode
@@ -67,7 +68,7 @@ def show_banner():
         banner_text.append(line + "\n", style=f"bold {color}")
 
     banner_text.append("\nSwiss Army Knife for Python Reverse Engineering\n", style="dim")
-    banner_text.append("Version 0.1.3", style="#FFD700")
+    banner_text.append(f"Version {__version__}", style="#FFD700")
 
     console.print(banner_text)
 
@@ -113,10 +114,10 @@ def get_file_path() -> Path:
             console.print(f"[red]✗[/red] File not found: {path}")
 
 
-def get_output_path(default_name: str) -> Path:
+def get_output_path(default_name: str, label: str = "Output directory") -> Path:
     default_path = Path.cwd() / default_name
     path_str = ZeroPyPrompt.ask(
-        f"\n[#FFD700]Output directory[/#FFD700] [dim #FFA500]({default_path})[/dim #FFA500]",
+        f"\n[#FFD700]{label}[/#FFD700] [dim #FFA500]({default_path})[/dim #FFA500]",
         default=str(default_path),
         show_default=False,
         console=console
@@ -191,7 +192,7 @@ def mode_decompile():
         console=console
     )
 
-    output = get_output_path(f"{target.stem}_decompiled.py")
+    output = get_output_path(f"{target.stem}_decompiled.py", label="Output file")
 
     console.print(f"\n[#FFD700]Target:[/#FFD700] {target}")
     console.print(f"[#FFD700]Engine:[/#FFD700] {engine}")
