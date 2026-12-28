@@ -92,17 +92,124 @@ def cui():
 
 
 @cli.group()
+def pylingual():
+    """Manage upstream PyLingual engine installation"""
+    pass
+
+
+@pylingual.command('status')
+def pylingual_status():
+    from zeropy.engines.pylingual_installer import get_pylingual_installer, PYLINGUAL_TAG, PYLINGUAL_COMMIT
+    from zeropy.engines.model_manager import get_model_manager, sort_python_versions
+
+    installer = get_pylingual_installer()
+    installed = installer.is_installed()
+    info = installer.get_installed_info()
+
+    console.print("\n[bold cyan]PyLingual Engine Status[/bold cyan]\n")
+    console.print(f"[bold]Installed:[/bold] {'[green]Yes[/green]' if installed else '[red]No[/red]'}")
+    console.print(f"[bold]Directory:[/bold] {installer.install_dir}")
+    console.print(f"[bold]Pinned release:[/bold] {PYLINGUAL_TAG} ({PYLINGUAL_COMMIT[:10]})")
+
+    if info:
+        console.print(f"[bold]Installed release:[/bold] {info.get('tag') or 'custom'} ({str(info.get('commit', ''))[:10]})")
+        console.print(f"[bold]Installed at:[/bold] {info.get('installed_at', 'unknown')}")
+        console.print(f"[bold]Update available:[/bold] {'[yellow]Yes[/yellow]' if installer.needs_update() else '[green]No[/green]'}")
+    elif installed:
+        console.print("[yellow]Installed without ZeroPy metadata (run 'zeropy pylingual update' to sync).[/yellow]")
+
+    if installed:
+        manager = get_model_manager()
+        console.print(f"[bold]Model architecture:[/bold] {manager.get_config_architecture()}")
+        versions = sort_python_versions({m.python_version for m in manager.get_available_models()})
+        console.print(f"[bold]Configured targets:[/bold] {', '.join(versions) if versions else 'none'}")
+    console.print()
+
+
+@pylingual.command('install')
+@click.option('--ref', default=None, help='Git tag, branch, or commit SHA (defaults to pinned release)')
+@click.option('--force', is_flag=True, help='Reinstall even if already up to date')
+def pylingual_install(ref, force):
+    from zeropy.engines.pylingual_installer import get_pylingual_installer
+    from rich.progress import Progress, TextColumn, BarColumn, TimeElapsedColumn
+
+    installer = get_pylingual_installer()
+
+    with Progress(
+        TextColumn("[progress.description]{task.description}"),
+        BarColumn(bar_width=40, style="#FFD700", complete_style="#FFD700", finished_style="green"),
+        TextColumn("[progress.percentage]{task.percentage:>3.0f}%"),
+        TimeElapsedColumn(),
+        console=console,
+        transient=False,
+        refresh_per_second=6,
+    ) as progress:
+        task = progress.add_task("  PyLingual", total=100)
+
+        def on_progress(current, total, desc):
+            progress.update(task, completed=current, total=total, description=f"  {desc}")
+
+        success = installer.install(ref=ref, progress_callback=on_progress, force=force)
+        if success:
+            progress.update(task, completed=100, description="  [green]✓[/green] PyLingual ready")
+        else:
+            progress.update(task, completed=0, description="  [red]✗[/red] PyLingual install failed")
+
+    if not success:
+        raise SystemExit(1)
+
+
+@pylingual.command('update')
+def pylingual_update():
+    from zeropy.engines.pylingual_installer import get_pylingual_installer
+    from rich.progress import Progress, TextColumn, BarColumn, TimeElapsedColumn
+
+    installer = get_pylingual_installer()
+    if not installer.needs_update():
+        removed = installer.cleanup_extra_files()
+        console.print(f"[green]✓[/green] PyLingual is already up to date (removed {removed} extra file(s))")
+        return
+
+    with Progress(
+        TextColumn("[progress.description]{task.description}"),
+        BarColumn(bar_width=40, style="#FFD700", complete_style="#FFD700", finished_style="green"),
+        TextColumn("[progress.percentage]{task.percentage:>3.0f}%"),
+        TimeElapsedColumn(),
+        console=console,
+        transient=False,
+        refresh_per_second=6,
+    ) as progress:
+        task = progress.add_task("  PyLingual", total=100)
+
+        def on_progress(current, total, desc):
+            progress.update(task, completed=current, total=total, description=f"  {desc}")
+
+        success = installer.install(progress_callback=on_progress, force=True)
+        if success:
+            progress.update(task, completed=100, description="  [green]✓[/green] PyLingual updated")
+        else:
+            progress.update(task, completed=0, description="  [red]✗[/red] PyLingual update failed")
+
+    if not success:
+        raise SystemExit(1)
+
+
+@cli.group()
 def models():
     pass
 
 
 @models.command('list')
 def models_list():
-    from zeropy.engines.model_manager import get_model_manager
+    from zeropy.engines.model_manager import get_model_manager, sort_python_versions
     from rich.table import Table
 
     manager = get_model_manager()
     all_models = manager.get_available_models()
+
+    if not all_models:
+        console.print("[yellow]No PyLingual models config found. Run 'zeropy pylingual install' first.[/yellow]")
+        return
 
     # group by Python version
     versions = {}
@@ -111,14 +218,14 @@ def models_list():
             versions[model.python_version] = []
         versions[model.python_version].append(model)
 
-    table = Table(title="PyLingual Models", show_header=True)
+    table = Table(title=f"PyLingual Models ({manager.get_config_architecture()})", show_header=True)
     table.add_column("Python Version", style="cyan bold")
     table.add_column("Model Type", style="yellow")
     table.add_column("Status", style="white")
     table.add_column("Size", style="magenta")
 
     # sort versions by order
-    sorted_versions = sorted(versions.keys(), key=lambda v: tuple(map(int, v.split('.'))))
+    sorted_versions = sort_python_versions(versions.keys())
 
     for version in sorted_versions:
         for model in versions[version]:
@@ -128,8 +235,9 @@ def models_list():
                 status = "[dim]Not Downloaded[/dim]"
 
             size = f"{manager.get_model_size(model):.1f} MB" if model.status.value == "downloaded" else "-"
+            label = "Shared Backbone" if model.python_version == "shared" else f"Python {model.python_version}"
             table.add_row(
-                f"Python {model.python_version}",
+                label,
                 model.model_type.title(),
                 status,
                 size

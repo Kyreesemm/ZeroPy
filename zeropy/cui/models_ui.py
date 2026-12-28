@@ -13,15 +13,27 @@ console = Console(highlight=False)
 
 
 def mode_model_manager():
-    from zeropy.engines.model_manager import get_model_manager
+    from zeropy.engines.model_manager import get_model_manager, sort_python_versions
+    from zeropy.engines.pylingual_installer import get_pylingual_installer, PYLINGUAL_TAG
 
     manager = get_model_manager()
+    installer = get_pylingual_installer()
 
     while True:
         console.clear()
         from zeropy.cui.menu import show_banner
         show_banner()
         show_section_header("PyLingual Model Manager")
+
+        pyl_info = installer.get_installed_info()
+        if installer.is_installed():
+            pyl_tag = pyl_info.get("tag", "unknown") if pyl_info else "local (no metadata)"
+            pyl_status = f"[green]Installed[/green] ({pyl_tag})"
+            if installer.needs_update():
+                pyl_status += f" [yellow]— update to {PYLINGUAL_TAG} available[/yellow]"
+        else:
+            pyl_status = "[red]Not installed[/red] (select action 4 to install)"
+        console.print(f"\n[#FFD700]PyLingual engine:[/#FFD700] {pyl_status}")
 
         # Get summary
         summary = manager.get_summary()
@@ -48,8 +60,7 @@ def mode_model_manager():
         table.add_column("Statement", style="white")
         table.add_column("Status", style="white")
 
-        # sort versions by order
-        sorted_versions = sorted(versions.keys(), key=lambda v: tuple(map(int, v.split('.'))))
+        sorted_versions = sort_python_versions(versions.keys())
 
         for version in sorted_versions:
             version_data = versions[version]
@@ -70,16 +81,17 @@ def mode_model_manager():
                 stmt_status = "[dim]Not Downloaded[/dim]"
 
             overall_status = f"{version_data['downloaded']}/{version_data['total']}"
+            row_label = "Shared Backbone" if version == "shared" else f"Python {version}"
 
             table.add_row(
-                f"Python {version}",
+                row_label,
                 seg_status,
                 stmt_status,
                 overall_status
             )
 
         console.print("\n")
-        console.print(Panel(table, title="[bold]Available Models[/bold]", border_style="#FFA500"))
+        console.print(Panel(table, title=f"[bold]Available Models ({summary['architecture']})[/bold]", border_style="#FFA500"))
 
         # Summary info
         console.print(f"\n[#FFD700]Total:[/#FFD700] {summary['downloaded_models']}/{summary['total_models']} models downloaded")
@@ -94,11 +106,12 @@ def mode_model_manager():
         left_menu.add_column("Description", style="white")
         left_menu.add_row("1", "Download models")
         left_menu.add_row("2", "Delete models")
+        left_menu.add_row("3", "Refresh")
 
         right_menu = Table(show_header=False, box=None, padding=(0, 2))
         right_menu.add_column("Option", style="#FFD700 bold")
         right_menu.add_column("Description", style="white")
-        right_menu.add_row("3", "Refresh")
+        right_menu.add_row("4", "Install / Update PyLingual")
         right_menu.add_row("0", "Back to main menu")
 
         menu_columns = Columns([left_menu, right_menu], equal=True, expand=True)
@@ -108,7 +121,7 @@ def mode_model_manager():
 
         choice = ZeroPyPrompt.ask(
             "\n[bold #FFD700]Select action[/bold #FFD700]",
-            choices=["0", "1", "2", "3"],
+            choices=["0", "1", "2", "3", "4"],
             default="1",
             show_choices=False,
             console=console
@@ -123,6 +136,57 @@ def mode_model_manager():
         elif choice == "3":
             manager._invalidate_cache()
             continue
+        elif choice == "4":
+            install_pylingual_ui(installer, manager)
+
+
+def install_pylingual_ui(installer, manager):
+    from zeropy.engines.pylingual_installer import PYLINGUAL_TAG, PYLINGUAL_COMMIT
+
+    console.print("\n")
+    show_section_header("Install / Update PyLingual")
+
+    console.print(f"\n[#FFD700]Target release:[/#FFD700] {PYLINGUAL_TAG} ({PYLINGUAL_COMMIT[:10]})")
+    console.print(f"[#FFD700]Install directory:[/#FFD700] {installer.install_dir}")
+
+    if not ZeroPyConfirm.ask(
+        "\n[#FFD700]Download and install PyLingual?[/#FFD700] [dim #FFA500](y)[/dim #FFA500]",
+        default=True,
+        console=console,
+    ):
+        console.print("[#FFD700]Cancelled[/#FFD700]")
+        console.print("\n")
+        console.input("[dim]Press Enter to continue...[/dim]")
+        return
+
+    console.print("\n")
+    with Progress(
+        TextColumn("[progress.description]{task.description}"),
+        BarColumn(bar_width=40, style="#FFD700", complete_style="#FFD700", finished_style="green"),
+        TextColumn("[progress.percentage]{task.percentage:>3.0f}%"),
+        TimeElapsedColumn(),
+        console=console,
+        transient=False,
+        refresh_per_second=6,
+    ) as progress:
+        task = progress.add_task("  PyLingual", total=100)
+
+        def on_progress(current, total, desc):
+            progress.update(task, completed=current, total=total, description=f"  {desc}")
+
+        success = installer.install(progress_callback=on_progress, force=True)
+        if success:
+            progress.update(task, completed=100, description="  [green]✓[/green] PyLingual ready")
+        else:
+            progress.update(task, completed=0, description="  [red]✗[/red] PyLingual install failed")
+
+    manager._invalidate_cache()
+    if success:
+        console.print("\n[bold green]✓ PyLingual installed successfully![/bold green]")
+    else:
+        console.print("\n[bold red]✗ PyLingual installation failed[/bold red]")
+    console.print("\n")
+    console.input("[dim]Press Enter to continue...[/dim]")
 
 
 def download_models_ui(manager, versions):
@@ -133,14 +197,15 @@ def download_models_ui(manager, versions):
     console.print("\n[#FFD700]Available Python versions:[/#FFD700]")
     available = []
 
-    # sort versions by order
-    sorted_versions = sorted(versions.keys(), key=lambda v: tuple(map(int, v.split('.'))))
+    from zeropy.engines.model_manager import sort_python_versions
+    sorted_versions = sort_python_versions(versions.keys())
 
     for version in sorted_versions:
         version_data = versions[version]
         if version_data['downloaded'] < version_data['total']:
             status = f"({version_data['downloaded']}/{version_data['total']} downloaded)"
-            console.print(f"  • Python {version} {status}")
+            label = "Shared Backbone" if version == "shared" else f"Python {version}"
+            console.print(f"  • {label} {status}")
             available.append(version)
 
     if not available:
@@ -244,14 +309,15 @@ def delete_models_ui(manager, versions):
     console.print("\n[#FFD700]Downloaded Python versions:[/#FFD700]")
     available = []
 
-    # sort versions by order
-    sorted_versions = sorted(versions.keys(), key=lambda v: tuple(map(int, v.split('.'))))
+    from zeropy.engines.model_manager import sort_python_versions
+    sorted_versions = sort_python_versions(versions.keys())
 
     for version in sorted_versions:
         version_data = versions[version]
         if version_data['downloaded'] > 0:
             size = sum(manager.get_model_size(m) or 0 for m in version_data['models'] if m.status.value == "downloaded")
-            console.print(f"  • Python {version} ({version_data['downloaded']} models, {size:.1f} MB)")
+            label = "Shared Backbone" if version == "shared" else f"Python {version}"
+            console.print(f"  • {label} ({version_data['downloaded']} models, {size:.1f} MB)")
             available.append(version)
 
     if not available:
