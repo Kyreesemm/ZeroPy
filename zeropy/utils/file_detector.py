@@ -56,24 +56,7 @@ def detect_file_type(file_path: Path) -> FileType:
 
 
 def _is_python_bytecode(magic: bytes) -> bool:
-    # Python 3.x magic numbers (first 2 bytes) - full table
-    python_magics = [
-        b'\x40\x0e',  # Python 3.14 (alpha/dev)
-        b'\x33\x0e',  # Python 3.13
-        b'\xcb\x0d',  # Python 3.12
-        b'\xa7\x0d',  # Python 3.11
-        b'\x61\x0d',  # Python 3.10
-        b'\x1b\x0d',  # Python 3.9
-        b'\x16\x0d',  # Python 3.8
-        b'\x42\x0d',  # Python 3.7
-        b'\x33\x0d',  # Python 3.6 / 3.0
-        b'\x17\x0d',  # Python 3.5
-        b'\xee\x0c',  # Python 3.4
-        b'\x9e\x0d',  # Python 3.3
-        b'\x6c\x0d',  # Python 3.2
-        b'\x4f\x0d',  # Python 3.1
-    ]
-    return any(magic[:2] == pm for pm in python_magics)
+    return get_python_version_from_magic(magic) is not None
 
 
 def _is_pyinstaller_archive(file_path: Path) -> bool:
@@ -96,12 +79,16 @@ def get_python_version_from_magic(magic: bytes) -> Optional[str]:
     Returns:
         Python version string or None if unknown
     """
+    if len(magic) < 2:
+        return None
+
     magic_to_version = {
-        b'\x40\x0e': '3.14',
-        b'\x33\x0e': '3.13',
-        b'\xcb\x0d': '3.12',
-        b'\xa7\x0d': '3.11',
-        b'\x61\x0d': '3.10',
+        b'\x52\x0e': '3.15',   # 3666
+        b'\x2b\x0e': '3.14',   # 3627
+        b'\xf3\x0d': '3.13',   # 3571
+        b'\xcb\x0d': '3.12',   # 3531
+        b'\xa7\x0d': '3.11',   # 3495
+        b'\x61\x0d': '3.10',   # 3425
         b'\x1b\x0d': '3.9',
         b'\x16\x0d': '3.8',
         b'\x42\x0d': '3.7',
@@ -112,7 +99,19 @@ def get_python_version_from_magic(magic: bytes) -> Optional[str]:
         b'\x4f\x0d': '3.1',
         b'\x33\x0d': '3.6/3.0',
     }
-    return magic_to_version.get(magic[:2])
+    exact = magic_to_version.get(magic[:2])
+    if exact is not None:
+        return exact
+
+    # fallback to CPython magic ranges for pre-release 3.13-3.15 builds
+    magic_int = struct.unpack('<H', magic[:2])[0]
+    if 3550 <= magic_int <= 3599:
+        return '3.13'
+    if 3600 <= magic_int <= 3649:
+        return '3.14'
+    if 3650 <= magic_int <= 3699:
+        return '3.15'
+    return None
 
 
 def get_file_metadata(file_path: Path) -> Dict[str, Any]:

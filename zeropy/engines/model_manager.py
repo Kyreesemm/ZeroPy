@@ -23,22 +23,40 @@ class ModelStatus(Enum):
 
 @dataclass
 class ModelInfo:
-    python_version: str  # e.g., "3.10"
+    python_version: str  # e.g., "3.10" or "shared"
     model_type: str  # "segmenter" or "statement"
     repo_id: str  # HuggingFace repo ID
     revision: str  # Git revision/branch
-    tokenizer_repo: Optional[str] = None  # for segmenter models
+    tokenizer_repo: Optional[str] = None  # tokenizer repo ID
+    adapter_repo: Optional[str] = None  # optional LoRA/PEFT adapter repo
+    adapter_revision: str = "main"
+    architecture: str = "per_version"  # "per_version", "shared", or "shared_lora"
+    is_shared: bool = False
     local_path: Optional[Path] = None
     status: ModelStatus = ModelStatus.NOT_DOWNLOADED
     size_mb: Optional[float] = None
 
     @property
     def display_name(self) -> str:
+        if self.is_shared or self.python_version == "shared":
+            return f"Shared - {self.model_type.title()}"
         return f"Python {self.python_version} - {self.model_type.title()}"
 
     @property
     def version_key(self) -> str:
-        return f"v{self.python_version}"
+        return "shared" if self.is_shared else f"v{self.python_version}"
+
+
+def sort_python_versions(versions) -> List[str]:
+    def key(v: str):
+        if v == "shared":
+            return (0, (0,))
+        try:
+            return (1, tuple(int(part) for part in v.split(".")))
+        except ValueError:
+            return (2, (0,))
+
+    return sorted(versions, key=key)
 
 
 class PyLingualModelManager:
@@ -62,47 +80,122 @@ class PyLingualModelManager:
             logger.error(f"PyLingual config not found: {self.config_path}")
             return {}
 
-        with open(self.config_path, 'r') as f:
-            return yaml.safe_load(f)
+        with open(self.config_path, 'r', encoding='utf-8') as f:
+            return yaml.safe_load(f) or {}
+
+    @staticmethod
+    def _is_universal_config(config: Dict) -> bool:
+        return (
+            isinstance(config, dict)
+            and "SEGMENTATION_MODEL" in config
+            and "STATEMENT_MODEL" in config
+            and not any(isinstance(k, str) and k.startswith("v") for k in config.keys())
+        )
+
+    def get_config_architecture(self) -> str:
+        config = self._load_config()
+        if not config:
+            return "unknown"
+        if self._is_universal_config(config):
+            return "shared"
+        for version_config in config.values():
+            if not isinstance(version_config, dict):
+                continue
+            for section in ("SEGMENTATION_MODEL", "STATEMENT_MODEL"):
+                model_cfg = version_config.get(section, {})
+                if isinstance(model_cfg, dict) and ("ADAPTER" in model_cfg or "LORA" in model_cfg):
+                    return "shared_lora"
+        return "per_version"
+
+    def _repo_is_downloaded(self, repo_id: Optional[str]) -> bool:
+        if not repo_id:
+            return False
+        hf_cache_name = f"models--{repo_id.replace('/', '--')}"
+        model_cache_path = self.models_dir / hf_cache_name
+        if not model_cache_path.exists():
+            return False
+        snapshots_dir = model_cache_path / "snapshots"
+        return snapshots_dir.exists() and any(snapshots_dir.iterdir())
+
+    def _status_for_repos(self, repo_id: str, adapter_repo: Optional[str] = None) -> ModelStatus:
+        if not self._repo_is_downloaded(repo_id):
+            return ModelStatus.NOT_DOWNLOADED
+        if adapter_repo and not self._repo_is_downloaded(adapter_repo):
+            return ModelStatus.NOT_DOWNLOADED
+        return ModelStatus.DOWNLOADED
+
+    def _extract_adapter_info(self, model_cfg: Dict) -> Tuple[Optional[str], str]:
+        adapter = model_cfg.get("ADAPTER") or model_cfg.get("LORA")
+        if isinstance(adapter, dict):
+            return adapter.get("REPO"), adapter.get("REVISION", "main")
+        if isinstance(adapter, str):
+            return adapter, "main"
+        return None, "main"
 
     def get_available_models(self) -> List[ModelInfo]:
         if self._models_cache is not None:
             return self._models_cache
 
         config = self._load_config()
-        models = []
+        models: List[ModelInfo] = []
 
-        for version_key, version_config in config.items():
-            # Extract Python version (e.g., "v3.10" -> "3.10")
-            py_version = version_key.replace('v', '')
+        if not config:
+            self._models_cache = models
+            return models
 
-            # Segmentation model
-            seg_config = version_config.get('SEGMENTATION_MODEL', {})
-            if seg_config:
-                seg_model = ModelInfo(
-                    python_version=py_version,
-                    model_type="segmenter",
-                    repo_id=seg_config.get('REPO', ''),
-                    revision=seg_config.get('REVISION', 'main'),
-                    tokenizer_repo=seg_config.get('TOKENIZER'),
-                    local_path=self._get_model_path(py_version, 'segmenter'),
-                    status=self._check_model_status(py_version, 'segmenter')
+        if self._is_universal_config(config):
+            tok_cfg = config.get("TOKENIZER", {})
+            shared_tokenizer = tok_cfg.get("REPO") if isinstance(tok_cfg, dict) else None
+            for section, model_type in (("SEGMENTATION_MODEL", "segmenter"), ("STATEMENT_MODEL", "statement")):
+                model_cfg = config.get(section, {})
+                if not isinstance(model_cfg, dict) or not model_cfg.get("REPO"):
+                    continue
+                adapter_repo, adapter_rev = self._extract_adapter_info(model_cfg)
+                arch = "shared_lora" if adapter_repo else "shared"
+                repo_id = model_cfg["REPO"]
+                models.append(
+                    ModelInfo(
+                        python_version="shared",
+                        model_type=model_type,
+                        repo_id=repo_id,
+                        revision=model_cfg.get("REVISION", "main"),
+                        tokenizer_repo=model_cfg.get("TOKENIZER") or shared_tokenizer,
+                        adapter_repo=adapter_repo,
+                        adapter_revision=adapter_rev,
+                        architecture=arch,
+                        is_shared=True,
+                        local_path=self._get_model_path("shared", model_type),
+                        status=self._status_for_repos(repo_id, adapter_repo),
+                    )
                 )
-                models.append(seg_model)
+        else:
+            for version_key, version_config in config.items():
+                if not isinstance(version_key, str) or not isinstance(version_config, dict):
+                    continue
+                py_version = version_key.lstrip("v")
 
-            # statement model
-            stmt_config = version_config.get('STATEMENT_MODEL', {})
-            if stmt_config:
-                stmt_model = ModelInfo(
-                    python_version=py_version,
-                    model_type="statement",
-                    repo_id=stmt_config.get('REPO', ''),
-                    revision=stmt_config.get('REVISION', 'main'),
-                    tokenizer_repo=stmt_config.get('TOKENIZER'),
-                    local_path=self._get_model_path(py_version, 'statement'),
-                    status=self._check_model_status(py_version, 'statement')
-                )
-                models.append(stmt_model)
+                for section, model_type in (("SEGMENTATION_MODEL", "segmenter"), ("STATEMENT_MODEL", "statement")):
+                    model_cfg = version_config.get(section, {})
+                    if not isinstance(model_cfg, dict) or not model_cfg.get("REPO"):
+                        continue
+                    adapter_repo, adapter_rev = self._extract_adapter_info(model_cfg)
+                    arch = "shared_lora" if adapter_repo else "per_version"
+                    repo_id = model_cfg["REPO"]
+                    models.append(
+                        ModelInfo(
+                            python_version=py_version,
+                            model_type=model_type,
+                            repo_id=repo_id,
+                            revision=model_cfg.get("REVISION", "main"),
+                            tokenizer_repo=model_cfg.get("TOKENIZER"),
+                            adapter_repo=adapter_repo,
+                            adapter_revision=adapter_rev,
+                            architecture=arch,
+                            is_shared=False,
+                            local_path=self._get_model_path(py_version, model_type),
+                            status=self._status_for_repos(repo_id, adapter_repo),
+                        )
+                    )
 
         self._models_cache = models
         return models
@@ -120,38 +213,28 @@ class PyLingualModelManager:
         return [m for m in all_models if m.status == ModelStatus.NOT_DOWNLOADED]
 
     def _get_model_path(self, py_version: str, model_type: str) -> Path:
+        if py_version == "shared":
+            return self.models_dir / "shared" / model_type
         return self.models_dir / f"py{py_version.replace('.', '')}" / model_type
 
     def _check_model_status(self, py_version: str, model_type: str) -> ModelStatus:
-        # get repo_id for model
         config = self._load_config()
-        version_key = f"v{py_version}"
+        section = "SEGMENTATION_MODEL" if model_type == "segmenter" else "STATEMENT_MODEL"
 
-        if version_key not in config:
-            return ModelStatus.NOT_DOWNLOADED
-
-        version_config = config[version_key]
-
-        if model_type == "segmenter":
-            repo_id = version_config.get('SEGMENTATION_MODEL', {}).get('REPO', '')
+        if self._is_universal_config(config):
+            model_cfg = config.get(section, {})
         else:
-            repo_id = version_config.get('STATEMENT_MODEL', {}).get('REPO', '')
+            version_key = f"v{py_version}"
+            if version_key not in config:
+                return ModelStatus.NOT_DOWNLOADED
+            model_cfg = config[version_key].get(section, {})
 
+        repo_id = model_cfg.get("REPO", "") if isinstance(model_cfg, dict) else ""
         if not repo_id:
             return ModelStatus.NOT_DOWNLOADED
 
-        hf_cache_name = f"models--{repo_id.replace('/', '--')}"
-        model_cache_path = self.models_dir / hf_cache_name
-
-        if not model_cache_path.exists():
-            return ModelStatus.NOT_DOWNLOADED
-
-        # check for snapshots (HuggingFace structure)
-        snapshots_dir = model_cache_path / "snapshots"
-        if snapshots_dir.exists() and any(snapshots_dir.iterdir()):
-            return ModelStatus.DOWNLOADED
-
-        return ModelStatus.NOT_DOWNLOADED
+        adapter_repo, _ = self._extract_adapter_info(model_cfg)
+        return self._status_for_repos(repo_id, adapter_repo)
 
     def _get_repo_size_bytes(self, repo_id: str, revision: Optional[str] = None) -> Optional[int]:
         try:
@@ -182,11 +265,19 @@ class PyLingualModelManager:
     def _get_dir_size_bytes(self, path: Path) -> int:
         if not path.exists():
             return 0
+        seen = set()
         total = 0
         for f in path.rglob('*'):
             try:
-                if f.is_file():
-                    total += f.stat().st_size
+                if not f.is_file():
+                    continue
+                resolved = f.resolve()
+                st = resolved.stat()
+                file_key = (st.st_dev, st.st_ino)
+                if file_key in seen:
+                    continue
+                seen.add(file_key)
+                total += st.st_size
             except OSError:
                 continue
         return total
@@ -268,6 +359,11 @@ class PyLingualModelManager:
             # query real repo sizes before downloading
             model_total = self._get_repo_size_bytes(model.repo_id, model.revision)
             tok_total = self._get_repo_size_bytes(model.tokenizer_repo) if model.tokenizer_repo else 0
+            adapter_total = (
+                self._get_repo_size_bytes(model.adapter_repo, model.adapter_revision)
+                if model.adapter_repo
+                else 0
+            )
 
             def download_with_monitor(
                 repo_id: str,
@@ -340,30 +436,37 @@ class PyLingualModelManager:
                     stop_event.set()
                     monitor_thread.join(timeout=1)
 
-            model_cache_path = self.models_dir / f"models--{model.repo_id.replace('/', '--')}"
-            model_span = 85 if model.tokenizer_repo else 100
-
-            download_with_monitor(
-                repo_id=model.repo_id,
-                revision=model.revision,
-                label=model.display_name,
-                cache_path=model_cache_path,
-                total_bytes=model_total,
-                pct_start=0,
-                pct_span=model_span,
-            )
-
+            steps = [(model.repo_id, model.revision, model.display_name, model_total)]
+            if model.adapter_repo:
+                steps.append((model.adapter_repo, model.adapter_revision, f"{model.display_name} (adapter)", adapter_total))
             if model.tokenizer_repo:
-                tokenizer_cache_path = self.models_dir / f"models--{model.tokenizer_repo.replace('/', '--')}"
+                steps.append((model.tokenizer_repo, None, f"{model.display_name} (tokenizer)", tok_total))
+
+            # allocate progress bar shares by actual byte count when known
+            if all(size and size > 0 for _, _, _, size in steps):
+                grand_total = sum(size for _, _, _, size in steps)
+                spans = [max(1, int((size / grand_total) * 100)) for _, _, _, size in steps]
+            elif len(steps) == 1:
+                spans = [100]
+            elif len(steps) == 2:
+                spans = [85, 15]
+            else:
+                spans = [75, 10, 15]
+
+            pct_cursor = 0
+            for idx, (repo_id, revision, label, total_bytes) in enumerate(steps):
+                span = (100 - pct_cursor) if idx == len(steps) - 1 else spans[idx]
+                cache_path = self.models_dir / f"models--{repo_id.replace('/', '--')}"
                 download_with_monitor(
-                    repo_id=model.tokenizer_repo,
-                    revision=None,
-                    label=f"{model.display_name} (tokenizer)",
-                    cache_path=tokenizer_cache_path,
-                    total_bytes=tok_total,
-                    pct_start=85,
-                    pct_span=15,
+                    repo_id=repo_id,
+                    revision=revision,
+                    label=label,
+                    cache_path=cache_path,
+                    total_bytes=total_bytes,
+                    pct_start=pct_cursor,
+                    pct_span=span,
                 )
+                pct_cursor += span
 
             if progress_callback:
                 progress_callback(100, 100, f"{model.display_name} downloaded")
@@ -379,8 +482,18 @@ class PyLingualModelManager:
                 progress_callback(0, 100, f"Failed: {str(e)}")
             return False
 
+    def _repo_still_used(self, repo_id: str, excluding: ModelInfo) -> bool:
+        for other in self.get_available_models():
+            if other.repo_id == excluding.repo_id and other.python_version == excluding.python_version and other.model_type == excluding.model_type:
+                continue
+            if other.status != ModelStatus.DOWNLOADED:
+                continue
+            if repo_id in (other.repo_id, other.tokenizer_repo, other.adapter_repo):
+                return True
+        return False
+
     def delete_model(self, model: ModelInfo) -> bool:
-        
+
         try:
             if model.status != ModelStatus.DOWNLOADED:
                 logger.warning(f"Model {model.display_name} is not downloaded")
@@ -388,19 +501,18 @@ class PyLingualModelManager:
 
             import shutil
 
-            # remove model from HuggingFace cache
-            hf_cache_name = f"models--{model.repo_id.replace('/', '--')}"
-            model_cache_path = self.models_dir / hf_cache_name
-
-            if model_cache_path.exists():
-                shutil.rmtree(model_cache_path)
-
-            # remove tokenizer if exists
+            repos_to_remove = [model.repo_id]
+            if model.adapter_repo:
+                repos_to_remove.append(model.adapter_repo)
             if model.tokenizer_repo:
-                tokenizer_cache_name = f"models--{model.tokenizer_repo.replace('/', '--')}"
-                tokenizer_cache_path = self.models_dir / tokenizer_cache_name
-                if tokenizer_cache_path.exists():
-                    shutil.rmtree(tokenizer_cache_path)
+                repos_to_remove.append(model.tokenizer_repo)
+
+            for repo_id in repos_to_remove:
+                if self._repo_still_used(repo_id, excluding=model):
+                    continue
+                cache_path = self.models_dir / f"models--{repo_id.replace('/', '--')}"
+                if cache_path.exists():
+                    shutil.rmtree(cache_path)
 
             # update status
             model.status = ModelStatus.NOT_DOWNLOADED
@@ -413,44 +525,43 @@ class PyLingualModelManager:
             return False
 
     def get_model_size(self, model: ModelInfo) -> Optional[float]:
-        
+
         if model.status != ModelStatus.DOWNLOADED:
             return None
 
         try:
-            total_size = 0
-
-            # model size
-            hf_cache_name = f"models--{model.repo_id.replace('/', '--')}"
-            model_cache_path = self.models_dir / hf_cache_name
-
-            if model_cache_path.exists():
-                for path in model_cache_path.rglob('*'):
-                    if path.is_file():
-                        total_size += path.stat().st_size
-
-            # tokenizer size
+            total_bytes = 0
+            repos = [model.repo_id]
+            if model.adapter_repo:
+                repos.append(model.adapter_repo)
             if model.tokenizer_repo:
-                tokenizer_cache_name = f"models--{model.tokenizer_repo.replace('/', '--')}"
-                tokenizer_cache_path = self.models_dir / tokenizer_cache_name
-                if tokenizer_cache_path.exists():
-                    for path in tokenizer_cache_path.rglob('*'):
-                        if path.is_file():
-                            total_size += path.stat().st_size
+                repos.append(model.tokenizer_repo)
 
-            return total_size / (1024 * 1024)  # Convert to MB
+            seen_repos = set()
+            for repo_id in repos:
+                if repo_id in seen_repos:
+                    continue
+                seen_repos.add(repo_id)
+                cache_path = self.models_dir / f"models--{repo_id.replace('/', '--')}"
+                total_bytes += self._get_dir_size_bytes(cache_path)
+
+            return total_bytes / (1024 * 1024)
 
         except Exception as e:
             logger.error(f"Failed to calculate size for {model.display_name}: {e}")
             return None
 
     def get_total_size(self) -> float:
-        total = 0.0
+        seen_repos = set()
+        total_bytes = 0
         for model in self.get_downloaded_models():
-            size = self.get_model_size(model)
-            if size:
-                total += size
-        return total
+            for repo_id in (model.repo_id, model.adapter_repo, model.tokenizer_repo):
+                if not repo_id or repo_id in seen_repos:
+                    continue
+                seen_repos.add(repo_id)
+                cache_path = self.models_dir / f"models--{repo_id.replace('/', '--')}"
+                total_bytes += self._get_dir_size_bytes(cache_path)
+        return total_bytes / (1024 * 1024)
 
     def setup_environment_for_local_models(self):
         
@@ -484,6 +595,7 @@ class PyLingualModelManager:
             'downloaded_models': len(downloaded),
             'total_size_mb': self.get_total_size(),
             'models_dir': str(self.models_dir),
+            'architecture': self.get_config_architecture(),
             'versions': versions
         }
 
