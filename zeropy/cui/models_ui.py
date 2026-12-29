@@ -30,9 +30,9 @@ def mode_model_manager():
             pyl_tag = pyl_info.get("tag", "unknown") if pyl_info else "local (no metadata)"
             pyl_status = f"[green]Installed[/green] ({pyl_tag})"
             if installer.needs_update():
-                pyl_status += f" [yellow]— update to {PYLINGUAL_TAG} available[/yellow]"
+                pyl_status += f" [yellow]— update to {PYLINGUAL_TAG} available in Main Menu -> 8 (Updates)[/yellow]"
         else:
-            pyl_status = "[red]Not installed[/red] (select action 4 to install)"
+            pyl_status = "[red]Not installed[/red] (install via Main Menu -> 8 (Updates))"
         console.print(f"\n[#FFD700]PyLingual engine:[/#FFD700] {pyl_status}")
 
         # Get summary
@@ -90,7 +90,7 @@ def mode_model_manager():
                 overall_status
             )
 
-        console.print("\n")
+        console.print()
         console.print(Panel(table, title=f"[bold]Available Models ({summary['architecture']})[/bold]", border_style="#FFA500"))
 
         # Summary info
@@ -98,30 +98,21 @@ def mode_model_manager():
         console.print(f"[#FFD700]Total size:[/#FFD700] {summary['total_size_mb']:.1f} MB")
         console.print(f"[#FFD700]Models directory:[/#FFD700] {summary['models_dir']}")
 
-        # two-column action menu
-        from rich.columns import Columns
+        # action menu
+        actions_table = Table(show_header=False, box=None, padding=(0, 2))
+        actions_table.add_column("Option", style="#FFD700 bold")
+        actions_table.add_column("Description", style="white")
+        actions_table.add_row("1", "Download models")
+        actions_table.add_row("2", "Delete models")
+        actions_table.add_row("3", "Refresh")
+        actions_table.add_row("0", "Back to main menu")
 
-        left_menu = Table(show_header=False, box=None, padding=(0, 2))
-        left_menu.add_column("Option", style="#FFD700 bold")
-        left_menu.add_column("Description", style="white")
-        left_menu.add_row("1", "Download models")
-        left_menu.add_row("2", "Delete models")
-        left_menu.add_row("3", "Refresh")
-
-        right_menu = Table(show_header=False, box=None, padding=(0, 2))
-        right_menu.add_column("Option", style="#FFD700 bold")
-        right_menu.add_column("Description", style="white")
-        right_menu.add_row("4", "Install / Update PyLingual")
-        right_menu.add_row("0", "Back to main menu")
-
-        menu_columns = Columns([left_menu, right_menu], equal=True, expand=True)
-
-        console.print("\n")
-        console.print(Panel(menu_columns, title="[bold]Actions[/bold]", border_style="#FFA500"))
+        console.print()
+        console.print(Panel(actions_table, title="[bold]Actions[/bold]", border_style="#FFA500"))
 
         choice = ZeroPyPrompt.ask(
             "\n[bold #FFD700]Select action[/bold #FFD700]",
-            choices=["0", "1", "2", "3", "4"],
+            choices=["0", "1", "2", "3"],
             default="1",
             show_choices=False,
             console=console
@@ -136,61 +127,9 @@ def mode_model_manager():
         elif choice == "3":
             manager._invalidate_cache()
             continue
-        elif choice == "4":
-            install_pylingual_ui(installer, manager)
-
-
-def install_pylingual_ui(installer, manager):
-    from zeropy.engines.pylingual_installer import PYLINGUAL_TAG, PYLINGUAL_COMMIT
-
-    console.print("\n")
-    show_section_header("Install / Update PyLingual")
-
-    console.print(f"\n[#FFD700]Target release:[/#FFD700] {PYLINGUAL_TAG} ({PYLINGUAL_COMMIT[:10]})")
-    console.print(f"[#FFD700]Install directory:[/#FFD700] {installer.install_dir}")
-
-    if not ZeroPyConfirm.ask(
-        "\n[#FFD700]Download and install PyLingual?[/#FFD700] [dim #FFA500](y)[/dim #FFA500]",
-        default=True,
-        console=console,
-    ):
-        console.print("[#FFD700]Cancelled[/#FFD700]")
-        console.print("\n")
-        console.input("[dim]Press Enter to continue...[/dim]")
-        return
-
-    console.print("\n")
-    with Progress(
-        TextColumn("[progress.description]{task.description}"),
-        BarColumn(bar_width=40, style="#FFD700", complete_style="#FFD700", finished_style="green"),
-        TextColumn("[progress.percentage]{task.percentage:>3.0f}%"),
-        TimeElapsedColumn(),
-        console=console,
-        transient=False,
-        refresh_per_second=6,
-    ) as progress:
-        task = progress.add_task("  PyLingual", total=100)
-
-        def on_progress(current, total, desc):
-            progress.update(task, completed=current, total=total, description=f"  {desc}")
-
-        success = installer.install(progress_callback=on_progress, force=True)
-        if success:
-            progress.update(task, completed=100, description="  [green]✓[/green] PyLingual ready")
-        else:
-            progress.update(task, completed=0, description="  [red]✗[/red] PyLingual install failed")
-
-    manager._invalidate_cache()
-    if success:
-        console.print("\n[bold green]✓ PyLingual installed successfully![/bold green]")
-    else:
-        console.print("\n[bold red]✗ PyLingual installation failed[/bold red]")
-    console.print("\n")
-    console.input("[dim]Press Enter to continue...[/dim]")
 
 
 def download_models_ui(manager, versions):
-    console.print("\n")
     show_section_header("Download Models")
 
     # Show available versions
@@ -210,7 +149,7 @@ def download_models_ui(manager, versions):
 
     if not available:
         console.print("\n[green]✓[/green] All models are already downloaded!")
-        console.print("\n")
+        console.print()
         console.input("[dim]Press Enter to continue...[/dim]")
         return
 
@@ -237,7 +176,7 @@ def download_models_ui(manager, versions):
 
     if not to_download:
         console.print("\n[yellow]No models to download[/yellow]")
-        console.print("\n")
+        console.print()
         console.input("[dim]Press Enter to continue...[/dim]")
         return
 
@@ -248,12 +187,12 @@ def download_models_ui(manager, versions):
 
     if not ZeroPyConfirm.ask("\n[#FFD700]Start download?[/#FFD700] [dim #FFA500](y)[/dim #FFA500]", default=True, console=console):
         console.print("[#FFD700]Cancelled[/#FFD700]")
-        console.print("\n")
+        console.print()
         console.input("[dim]Press Enter to continue...[/dim]")
         return
 
     # Download with progress bar
-    console.print("\n")
+    console.print()
 
     import time
 
@@ -297,12 +236,11 @@ def download_models_ui(manager, versions):
         console.print(f"\n[bold yellow]⚠ Partial download: {succeeded} succeeded, {failed} failed ({time_str})[/bold yellow]")
     else:
         console.print(f"\n[bold red]✗ Download failed: {failed} model(s) failed ({time_str})[/bold red]")
-    console.print("\n")
+    console.print()
     console.input("[dim]Press Enter to continue...[/dim]")
 
 
 def delete_models_ui(manager, versions):
-    console.print("\n")
     show_section_header("Delete Models")
 
     # Show downloaded versions
@@ -322,7 +260,7 @@ def delete_models_ui(manager, versions):
 
     if not available:
         console.print("\n[yellow]No models downloaded yet[/yellow]")
-        console.print("\n")
+        console.print()
         console.input("[dim]Press Enter to continue...[/dim]")
         return
 
@@ -345,7 +283,7 @@ def delete_models_ui(manager, versions):
 
     if not to_delete:
         console.print("\n[yellow]No models to delete[/yellow]")
-        console.print("\n")
+        console.print()
         console.input("[dim]Press Enter to continue...[/dim]")
         return
 
@@ -361,12 +299,12 @@ def delete_models_ui(manager, versions):
 
     if not ZeroPyConfirm.ask("\n[#FFD700]Proceed with deletion?[/#FFD700] [dim #FFA500](n)[/dim #FFA500]", default=False, console=console):
         console.print("[#FFD700]Cancelled[/#FFD700]")
-        console.print("\n")
+        console.print()
         console.input("[dim]Press Enter to continue...[/dim]")
         return
 
     # Delete models
-    console.print("\n")
+    console.print()
     for model in to_delete:
         if manager.delete_model(model):
             console.print(f"[green]✓[/green] Deleted {model.display_name}")
@@ -374,5 +312,5 @@ def delete_models_ui(manager, versions):
             console.print(f"[red]✗[/red] Failed to delete {model.display_name}")
 
     console.print("\n[bold green]✓ Deletion complete![/bold green]")
-    console.print("\n")
+    console.print()
     console.input("[dim]Press Enter to continue...[/dim]")

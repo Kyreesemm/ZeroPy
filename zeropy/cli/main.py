@@ -28,7 +28,8 @@ def cli(verbose: bool, log_file: str):
 
 @cli.command()
 @click.argument('target', type=click.Path(exists=True))
-@click.option('--engine', '-e', type=click.Choice(['pylingual', 'uncompyle6', 'auto']),
+@click.option('--engine', '-e',
+              type=click.Choice(['auto', 'pylingual', 'pycdc', 'decompyle3', 'uncompyle6', 'disasm']),
               default='auto', help='Decompiler engine to use')
 @click.option('--output', '-o', type=click.Path(), help='Output file path')
 def decompile(target: str, engine: str, output: str):
@@ -89,6 +90,72 @@ def auto(target: str, output: str):
 def cui():
     from zeropy.cui.menu import launch_cui
     launch_cui()
+
+
+@cli.command()
+def engines():
+    """List available decompiler and extractor engines"""
+    from rich.table import Table
+    from zeropy.engines.decompiler import DecompilerEngine
+    from zeropy.engines.extractor import ExtractorEngine
+
+    decompiler = DecompilerEngine()
+    extractor = ExtractorEngine()
+
+    if hasattr(decompiler, "get_available_engines"):
+        decomp_map = decompiler.get_available_engines()
+    else:
+        decomp_map = {
+            "pylingual": {
+                "available": decompiler.pylingual_path is not None,
+                "versions": "3.6 - 3.13",
+                "detail": str(decompiler.pylingual_path) if decompiler.pylingual_path else "not installed",
+            },
+            "uncompyle6": {
+                "available": bool(getattr(decompiler, "uncompyle6_available", False)),
+                "versions": "2.7 - 3.8",
+                "detail": "cli binary" if getattr(decompiler, "uncompyle6_available", False) else "not installed",
+            },
+        }
+
+    if hasattr(extractor, "get_available_extractors"):
+        extract_map = extractor.get_available_extractors()
+    else:
+        extract_map = {
+            "pyinstxtractor": {
+                "available": extractor.extractor_path is not None,
+                "detail": str(extractor.extractor_path) if extractor.extractor_path else "not installed",
+            },
+        }
+
+    table = Table(title="ZeroPy Engines & Extractors", show_header=True)
+    table.add_column("Name", style="cyan bold")
+    table.add_column("Type", style="yellow")
+    table.add_column("Status", style="white")
+    table.add_column("Python Versions", style="magenta")
+    table.add_column("Detail", style="dim")
+
+    for name, info in decomp_map.items():
+        status = "[green]Available[/green]" if info.get("available") else "[red]Not installed[/red]"
+        table.add_row(
+            name,
+            "Decompiler",
+            status,
+            info.get("versions", "-"),
+            info.get("detail", "-"),
+        )
+
+    for name, info in extract_map.items():
+        status = "[green]Available[/green]" if info.get("available") else "[red]Not installed[/red]"
+        table.add_row(
+            name,
+            "Extractor",
+            status,
+            "-",
+            info.get("detail", "-"),
+        )
+
+    console.print(table)
 
 
 @cli.group()

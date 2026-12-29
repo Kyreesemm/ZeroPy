@@ -3,13 +3,12 @@
 # Distributed under the terms of the GPL-3.0 License
 
 from pathlib import Path
+from rich.columns import Columns
 from rich.console import Console
 from rich.panel import Panel
-from rich.prompt import Prompt, Confirm, PromptBase
+from rich.prompt import Prompt, Confirm
 from rich.table import Table
 from rich.text import Text
-from rich.columns import Columns
-from rich.align import Align
 from zeropy import __version__
 from zeropy.utils.file_detector import detect_file_type, get_file_metadata
 from zeropy.engines.extractor import extract_executable
@@ -76,23 +75,32 @@ def show_banner():
 def show_main_menu() -> str:
     global last_menu_choice
 
-    table = Table(show_header=False, box=None, padding=(0, 2))
-    table.add_column("Option", style="#FFD700 bold")
-    table.add_column("Description", style="white")
+    left_table = Table(show_header=False, box=None, padding=(0, 2))
+    left_table.add_column("Option", style="#FFD700 bold", no_wrap=True)
+    left_table.add_column("Description", style="white")
+    left_table.add_row("1", "Auto Reverse Engineering")
+    left_table.add_row("2", "Extract Executable")
+    left_table.add_row("3", "Decompile Bytecode")
+    left_table.add_row("4", "Analyze File")
+    left_table.add_row("5", "Model Manager")
 
-    table.add_row("1", "Auto Reverse Engineering")
-    table.add_row("2", "Extract Executable")
-    table.add_row("3", "Decompile Bytecode")
-    table.add_row("4", "Analyze File")
-    table.add_row("5", "Model Manager")
-    table.add_row("0", "Exit")
+    right_table = Table(show_header=False, box=None, padding=(0, 2))
+    right_table.add_column("Option", style="#FFD700 bold", no_wrap=True)
+    right_table.add_column("Description", style="white")
+    right_table.add_row("6", "Deobfuscation [dim](Coming Soon)[/dim]")
+    right_table.add_row("7", "LLM Assistant [dim](Coming Soon)[/dim]")
+    right_table.add_row("8", "Updates")
+    right_table.add_row("9", "Settings")
+    right_table.add_row("0", "Exit")
 
-    console.print("\n")
-    console.print(Panel(table, title="[bold]Main Menu[/bold]", border_style="#FFA500"))
+    menu_columns = Columns([left_table, right_table], equal=True, expand=True)
+
+    console.print()
+    console.print(Panel(menu_columns, title="[bold]Main Menu[/bold]", border_style="#FFA500"))
 
     choice = ZeroPyPrompt.ask(
         f"\n[bold #FFD700]Select option[/bold #FFD700] [dim #FFA500]({last_menu_choice})[/dim #FFA500]",
-        choices=["0", "1", "2", "3", "4", "5"],
+        choices=["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"],
         default=last_menu_choice,
         show_choices=False,
         console=console
@@ -140,7 +148,7 @@ def mode_auto_re():
     console.clear()
     show_banner()
     show_section_header("Auto Reverse Engineering")
-    console.print("\nThis mode will automatically analyze, extract, and decompile your target.\n")
+    console.print("\nThis mode will automatically analyze, extract, and decompile your target.")
 
     target = get_file_path()
     output = get_output_path(f"{target.stem}_reversed")
@@ -150,7 +158,7 @@ def mode_auto_re():
     else:
         console.print("[#FFD700]Cancelled[/#FFD700]")
 
-    console.print("\n")
+    console.print()
     console.input("[dim]Press Enter to continue...[/dim]")
 
 
@@ -171,7 +179,7 @@ def mode_extract():
         else:
             console.print("\n[red]✗[/red] Extraction failed")
 
-    console.print("\n")
+    console.print()
     console.input("[dim]Press Enter to continue...[/dim]")
 
 
@@ -183,10 +191,21 @@ def mode_decompile():
     target = get_file_path()
 
     # engine selection
+    engine_choices = ["auto", "pylingual", "pycdc", "decompyle3", "uncompyle6", "disasm"]
+    default_engine = "auto"
+    try:
+        from zeropy.cui.settings_ui import load_settings
+        configured = load_settings().get("general", {}).get("default_engine", "auto")
+        if configured in engine_choices:
+            default_engine = configured
+    except Exception:
+        pass
+
+    console.print(f"\n[dim]Available engines: {', '.join(engine_choices)}[/dim]")
     engine = ZeroPyPrompt.ask(
-        "\n[#FFD700]Select decompiler engine[/#FFD700] [dim #FFA500](auto)[/dim #FFA500]",
-        choices=["auto", "pylingual", "uncompyle6"],
-        default="auto",
+        f"[#FFD700]Select decompiler engine[/#FFD700] [dim #FFA500]({default_engine})[/dim #FFA500]",
+        choices=engine_choices,
+        default=default_engine,
         show_choices=False,
         show_default=False,
         console=console
@@ -204,7 +223,7 @@ def mode_decompile():
         else:
             console.print("\n[red]✗[/red] Decompilation failed")
 
-    console.print("\n")
+    console.print()
     console.input("[dim]Press Enter to continue...[/dim]")
 
 
@@ -218,59 +237,90 @@ def mode_analyze():
     try:
         metadata = get_file_metadata(target)
 
-        # create two tables for two-column layout
-        left_table = Table(show_header=False, box=None, padding=(0, 1))
-        left_table.add_column("Property", style="#FFD700 bold", no_wrap=True)
-        left_table.add_column("Value", style="#FFA500")
+        # single unified table so all rows align cleanly at any terminal width
+        info_table = Table(show_header=False, box=None, padding=(0, 2))
+        info_table.add_column("Property", style="#FFD700 bold", no_wrap=True)
+        info_table.add_column("Value", style="#FFA500")
 
-        right_table = Table(show_header=False, box=None, padding=(0, 1))
-        right_table.add_column("Property", style="#FFD700 bold", no_wrap=True)
-        right_table.add_column("Value", style="#FFA500")
-
-        # basic info in left column
-        left_table.add_row("File Name", metadata['name'])
-        left_table.add_row("File Type", metadata['type'].value)
-        left_table.add_row("File Size", metadata['size_human'])
-        left_table.add_row("Path", metadata['path'])
-
-        # dates and additional info in right column
-        right_table.add_row("Created", metadata['created'])
-        right_table.add_row("Modified", metadata['modified'])
+        # basic file metadata
+        info_table.add_row("File Name", metadata['name'])
+        info_table.add_row("File Type", metadata['type'].value)
+        info_table.add_row("File Size", metadata['size_human'])
+        info_table.add_row("Path", metadata['path'])
+        info_table.add_row("Created", metadata['created'])
+        info_table.add_row("Modified", metadata['modified'])
 
         # add type-specific metadata
         if 'python_version' in metadata:
-            right_table.add_row("Python Version", metadata['python_version'])
+            info_table.add_row("Python Version", metadata['python_version'])
 
         if 'compiler' in metadata:
             compiler_info = metadata['compiler']
             if 'compiler_version' in metadata:
                 compiler_info += f" {metadata['compiler_version']}"
-            right_table.add_row("Compiler", compiler_info)
+            info_table.add_row("Compiler", compiler_info)
 
         if 'packer' in metadata:
-            right_table.add_row("Packer", metadata['packer'])
+            info_table.add_row("Packer", metadata['packer'])
+
+        if 'obfuscator' in metadata:
+            info_table.add_row("Obfuscator", metadata['obfuscator'])
 
         if 'architecture' in metadata:
-            right_table.add_row("Architecture", metadata['architecture'])
+            info_table.add_row("Architecture", metadata['architecture'])
 
         if 'compiled' in metadata:
-            right_table.add_row("Compiled", metadata['compiled'])
+            info_table.add_row("Compiled", metadata['compiled'])
 
         if 'lines' in metadata:
-            right_table.add_row("Lines of Code", str(metadata['lines']))
+            info_table.add_row("Lines of Code", str(metadata['lines']))
 
         if 'encoding' in metadata:
-            right_table.add_row("Encoding", metadata['encoding'])
+            info_table.add_row("Encoding", metadata['encoding'])
 
-        # display in two columns
-        console.print("\n")
-        columns = Columns([left_table, right_table], equal=True, expand=True)
-        console.print(Panel(columns, title="[bold]File Information[/bold]", border_style="#FFA500"))
+        console.print()
+        console.print(Panel(info_table, title="[bold]File Information[/bold]", border_style="#FFA500"))
 
     except Exception as e:
         console.print(f"\n[red]Error analyzing file:[/red] {e}")
 
-    console.print("\n")
+    console.print()
+    console.input("[dim]Press Enter to continue...[/dim]")
+
+
+def mode_deobfuscation():
+    console.clear()
+    show_banner()
+    show_section_header("Deobfuscation")
+
+    content = (
+        "[bold #FFD700]Planned Features:[/bold #FFD700]\n"
+        "  • PyArmor & Python obfuscator detection\n"
+        "  • String, constant, and control-flow recovery\n"
+        "  • Automated bytecode deobfuscation pipelines\n\n"
+        "[dim]Status: Coming Soon[/dim]"
+    )
+    console.print()
+    console.print(Panel(content, title="[bold]Deobfuscation (Coming Soon)[/bold]", border_style="#FFA500"))
+    console.print()
+    console.input("[dim]Press Enter to continue...[/dim]")
+
+
+def mode_llm_assistant():
+    console.clear()
+    show_banner()
+    show_section_header("LLM Assistant")
+
+    content = (
+        "[bold #FFD700]Planned Features:[/bold #FFD700]\n"
+        "  • LLM-assisted bytecode and decompiler output cleanup\n"
+        "  • Semantic variable, function, and class renaming\n"
+        "  • Interactive reverse-engineering analysis & summaries\n\n"
+        "[dim]Status: Coming Soon[/dim]"
+    )
+    console.print()
+    console.print(Panel(content, title="[bold]LLM Assistant (Coming Soon)[/bold]", border_style="#FFA500"))
+    console.print()
     console.input("[dim]Press Enter to continue...[/dim]")
 
 
@@ -297,16 +347,26 @@ def launch_cui():
             elif choice == "5":
                 from zeropy.cui.models_ui import mode_model_manager
                 mode_model_manager()
+            elif choice == "6":
+                mode_deobfuscation()
+            elif choice == "7":
+                mode_llm_assistant()
+            elif choice == "8":
+                from zeropy.cui.updates_ui import mode_updates
+                mode_updates()
+            elif choice == "9":
+                from zeropy.cui.settings_ui import mode_settings
+                mode_settings()
 
             console.clear()
             show_banner()
 
         except KeyboardInterrupt:
-            console.print("\n\n[#FFD700]Interrupted by user[/#FFD700]")
+            console.print("\n[#FFD700]Interrupted by user[/#FFD700]")
             break
         except Exception as e:
             console.print(f"\n[red]Error:[/red] {e}")
-            console.print("\n")
+            console.print()
             console.input("[dim]Press Enter to continue...[/dim]")
             console.clear()
             show_banner()
