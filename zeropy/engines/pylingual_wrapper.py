@@ -3,16 +3,16 @@
 # Distributed under the terms of the GPL-3.0 License
 
 import inspect
+import logging
 import os
 import sys
 from pathlib import Path
 
-# critical: set environment variables BEFORE any imports
+# critical: set environment variables before any imports
 MODELS_DIR = Path(__file__).parent.parent.parent / "models"
 MODELS_DIR.mkdir(parents=True, exist_ok=True)
 
 os.environ['HF_HOME'] = str(MODELS_DIR)
-os.environ['TRANSFORMERS_CACHE'] = str(MODELS_DIR)
 os.environ['HF_HUB_CACHE'] = str(MODELS_DIR)
 os.environ['TORCH_HOME'] = str(MODELS_DIR)
 os.environ['HF_DATASETS_CACHE'] = str(MODELS_DIR)
@@ -166,6 +166,18 @@ def _patch_compile_version():
     pylingual_decompiler.compile_version = compat_compile_version
 
 
+def _configure_pylingual_logging() -> None:
+    # stream pylingual internal progress logs directly to stderr
+    pylingual_logger = logging.getLogger("pylingual")
+    pylingual_logger.setLevel(logging.INFO)
+    pylingual_logger.propagate = False
+    if not pylingual_logger.handlers:
+        handler = logging.StreamHandler(sys.stderr)
+        handler.setLevel(logging.INFO)
+        handler.setFormatter(logging.Formatter("%(message)s"))
+        pylingual_logger.addHandler(handler)
+
+
 def decompile_file(pyc_path: Path, output_path: Path) -> bool:
     if not (PYLINGUAL_PATH / "pylingual" / "__init__.py").is_file():
         print(
@@ -176,6 +188,7 @@ def decompile_file(pyc_path: Path, output_path: Path) -> bool:
         return False
 
     try:
+        _configure_pylingual_logging()
         print("[1/5] Loading PyLingual modules...", file=sys.stderr, flush=True)
 
         from pylingual.decompiler import Decompiler
