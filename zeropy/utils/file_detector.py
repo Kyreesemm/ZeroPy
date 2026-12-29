@@ -98,6 +98,22 @@ def get_python_version_from_magic(magic: bytes) -> Optional[str]:
         b'\x6c\x0d': '3.2',
         b'\x4f\x0d': '3.1',
         b'\x33\x0d': '3.6/3.0',
+        # python 1.5 - 2.7 magic numbers
+        b'\x03\xf3': '2.7',    # 62211 (cpython 2.7)
+        b'\xf3\x03': '2.7',    # 0x03f3 alternate byte order
+        b'\xd1\xf2': '2.6',    # 62161
+        b'\xb3\xf2': '2.5',    # 62131
+        b'\x6d\xf2': '2.4',    # 62061
+        b'\x45\xf2': '2.3',    # 62021
+        b'\x3b\xf2': '2.3',    # 62011 (2.3a0)
+        b'\x2d\xed': '2.2',    # 60717
+        b'\xed\xf1': '2.2',    # 61933
+        b'\x2a\xeb': '2.1',    # 60202
+        b'\x87\xc6': '2.0',    # 50823
+        b'\xc6\x87': '2.0',    # alternate byte order
+        b'\xfc\xc4': '1.6',    # 50428
+        b'\xc4\xc4': '1.6',    # 50372
+        b'\x99\x4e': '1.5',    # 20121
     }
     exact = magic_to_version.get(magic[:2])
     if exact is not None:
@@ -154,6 +170,14 @@ def _format_size(size: int) -> str:
     return f"{size:.2f} TB"
 
 
+def _has_pyarmor_markers(data: bytes) -> bool:
+    return (
+        b'pyarmor_runtime' in data
+        or b'__pyarmor__' in data
+        or b'PYARMOR' in data
+    )
+
+
 def _analyze_pe_file(file_path: Path) -> Dict[str, Any]:
     info = {}
 
@@ -181,10 +205,14 @@ def _analyze_pe_file(file_path: Path) -> Dict[str, Any]:
             else:
                 info['compiler'] = 'Unknown'
 
-            # detect Python version from DLL imports
+            # detect python version from dll imports
             python_version = _extract_python_version_from_pe(data)
             if python_version:
                 info['python_version'] = python_version
+
+            # detect pyarmor obfuscation
+            if _has_pyarmor_markers(data):
+                info['obfuscator'] = 'PyArmor'
 
             # detect common packers
             if b'UPX' in data[:1024]:
@@ -252,10 +280,14 @@ def _analyze_elf_file(file_path: Path) -> Dict[str, Any]:
             else:
                 info['compiler'] = 'Unknown'
 
-            # detect Python version from shared library dependencies
+            # detect python version from shared library dependencies
             python_version = _extract_python_version_from_elf(data)
             if python_version:
                 info['python_version'] = python_version
+
+            # detect pyarmor obfuscation
+            if _has_pyarmor_markers(data):
+                info['obfuscator'] = 'PyArmor'
 
             # detect UPX packer
             if b'UPX!' in data[:1024]:
@@ -290,22 +322,28 @@ def _analyze_pyc_file(file_path: Path) -> Dict[str, Any]:
 
     try:
         with open(file_path, 'rb') as f:
-            magic = f.read(4)
-            python_version = get_python_version_from_magic(magic)
-            info['python_version'] = python_version if python_version else 'Unknown'
+            data = f.read()
 
-            # read timestamp (bytes 4-8 in older formats, or 8-12 in newer)
-            timestamp_bytes = f.read(4)
-            if len(timestamp_bytes) == 4:
-                try:
-                    timestamp = struct.unpack('<I', timestamp_bytes)[0]
-                    if timestamp > 0 and timestamp < 2**31:
-                        compiled_date = datetime.fromtimestamp(timestamp).strftime('%Y-%m-%d %H:%M:%S')
-                        info['compiled'] = compiled_date
-                except:
-                    info['compiled'] = 'Unknown'
+        magic = data[:4]
+        python_version = get_python_version_from_magic(magic)
+        info['python_version'] = python_version if python_version else 'Unknown'
 
-    except Exception as e:
+        # read timestamp (bytes 4-8 in older formats, or 8-12 in newer)
+        timestamp_bytes = data[4:8]
+        if len(timestamp_bytes) == 4:
+            try:
+                timestamp = struct.unpack('<I', timestamp_bytes)[0]
+                if timestamp > 0 and timestamp < 2**31:
+                    compiled_date = datetime.fromtimestamp(timestamp).strftime('%Y-%m-%d %H:%M:%S')
+                    info['compiled'] = compiled_date
+            except Exception:
+                info['compiled'] = 'Unknown'
+
+        # detect pyarmor obfuscation
+        if _has_pyarmor_markers(data):
+            info['obfuscator'] = 'PyArmor'
+
+    except Exception:
         info['python_version'] = 'Error analyzing'
 
     return info
@@ -315,7 +353,15 @@ def _analyze_pyd_file(file_path: Path) -> Dict[str, Any]:
     info = {}
 
     try:
-        # try to extract version from filename (PEP 3149)
+        with open(file_path, 'rb') as f:
+            data = f.read()
+
+        # .pyd is essentially a dll, so analyze as pe
+        if data[:2] == b'MZ':
+            pe_info = _analyze_pe_file(file_path)
+            info.update(pe_info)
+
+        # try to extract version from filename (pep 3149)
         # pattern: name.cp<major><minor>-<platform>.pyd
         filename = file_path.name
         match = re.search(r'\.cp(\d)(\d+)-', filename)
@@ -323,26 +369,21 @@ def _analyze_pyd_file(file_path: Path) -> Dict[str, Any]:
             major = match.group(1)
             minor = match.group(2)
             info['python_version'] = f"{major}.{minor}"
-        else:
-            # try to detect from PE imports
-            with open(file_path, 'rb') as f:
-                data = f.read()
+        elif 'python_version' not in info and data[:2] == b'MZ':
+            # if pe analysis did not find python version, try exports
+            if b'PyInit_' in data:
+                info['python_version'] = '3.x'
+            elif b'init' in data and b'Py_' in data:
+                info['python_version'] = '2.x'
+            else:
+                info['python_version'] = 'Unknown'
 
-                # .pyd is essentially a DLL, so analyze as PE
-                if data[:2] == b'MZ':
-                    pe_info = _analyze_pe_file(file_path)
-                    info.update(pe_info)
+        # detect cython markers
+        if b'__pyx_' in data or b'Cython' in data:
+            if info.get('compiler') in (None, 'Unknown'):
+                info['compiler'] = 'Cython'
 
-                    # If PE analysis didn't find Python version, try exports
-                    if 'python_version' not in info:
-                        if b'PyInit_' in data:
-                            info['python_version'] = '3.x'
-                        elif b'init' in data and b'Py_' in data:
-                            info['python_version'] = '2.x'
-                        else:
-                            info['python_version'] = 'Unknown'
-
-    except Exception as e:
+    except Exception:
         info['python_version'] = 'Error analyzing'
 
     return info
@@ -370,6 +411,10 @@ def _analyze_py_file(file_path: Path) -> Dict[str, Any]:
             min_version = _detect_python_version_heuristic(content)
             if min_version:
                 info['python_version'] = f"{min_version}+ (presumably)"
+
+            # detect pyarmor obfuscation
+            if 'pyarmor_runtime' in content or '__pyarmor__' in content or 'PYARMOR' in content:
+                info['obfuscator'] = 'PyArmor'
 
     except Exception as e:
         info['lines'] = 'Error analyzing'
